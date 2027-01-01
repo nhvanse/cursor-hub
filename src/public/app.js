@@ -1,5 +1,6 @@
 import { escapeHtml, renderMarkdown } from './markdown.js';
 import { renderDiffFileHtml } from './diff.js';
+import { VoiceController, listSpeechVoices } from './voice.js';
 
 const SLASH_COMMANDS = [
   { cmd: '/plan', desc: 'Draft an Implementation Plan artifact with Mermaid diagram' },
@@ -7,6 +8,10 @@ const SLASH_COMMANDS = [
   { cmd: '/agent', desc: 'Switch to Agent mode for edits and tool calls' },
   { cmd: '/diff', desc: 'Inspect Git changes and open the Review tab' },
   { cmd: '/review', desc: 'Open side-by-side Review panel' },
+  { cmd: '/voice', desc: 'Start or stop Live Voice mode (F6, MintRealtimeVoiceSecret)' },
+  { cmd: '/voice dictate', desc: 'Toggle voice dictation (F5, AiService/StreamStt)' },
+  { cmd: '/voice live', desc: 'Toggle two-way Live Voice session (grok-voice-3.0)' },
+  { cmd: '/record', desc: 'Alias for voice dictation (F5)' },
   { cmd: '/usage', desc: 'Show Cursor plan usage pools (Auto / API / On-Demand)' },
   { cmd: '/models', desc: 'List available Cursor / Grok Build models' },
   { cmd: '/workflow', desc: 'Simulate or open Grok Build dynamic workflow runs' },
@@ -26,6 +31,9 @@ const PARITY_MATRIX = [
   { area: 'Chat Canvas', feature: 'Split conversation view (Ctrl+D)', agy: 'agy --hub', cursor: 'Built (dual thread panes)', status: 'Parity' },
   { area: 'Chat Canvas', feature: 'Slash commands (/), @ file mentions, thinking, tools', agy: 'agy --hub', cursor: 'Built (live autocomplete)', status: 'Parity' },
   { area: 'Chat Canvas', feature: 'Model, effort, mode (Agent/Plan/Ask), permissions', agy: 'agy --hub', cursor: 'Built (CLI + gRPC + Grok 2.0)', status: 'Parity' },
+  { area: 'Voice & Live', feature: 'Voice Dictation (F5 / Ctrl+Shift+Space / /record)', agy: '/voice dictate (F5)', cursor: 'Built (AiService/StreamStt + Browser fallback)', status: 'Extended' },
+  { area: 'Voice & Live', feature: 'Two-Way Live Voice Mode (F6 / /voice live)', agy: '/voice live (F6)', cursor: 'Built (MintRealtimeVoiceSecret → grok-voice-3.0 WS relay)', status: 'Extended' },
+  { area: 'Voice & Live', feature: 'Optional unary STT / TTS RPCs', agy: 'Desktop TTS', cursor: 'Built (TranscribeAudio & TextToSpeech, Pro-gated)', status: 'Extended' },
   { area: 'Side Panel', feature: 'Overview panel (Ctrl+Alt+O) + Customize Sections', agy: 'agy --hub', cursor: 'Built (persisted in config.json)', status: 'Parity' },
   { area: 'Side Panel', feature: 'Tabbed panel, resize, maximize (Ctrl+Shift+M), reopen', agy: 'agy --hub', cursor: 'Built (+ floating mini-composer)', status: 'Parity' },
   { area: 'Side Panel', feature: 'Review diffs (Uncommitted/Branch, Split/Stacked, stage/commit)', agy: 'agy --hub', cursor: 'Built (real git + inline comments)', status: 'Parity' },
@@ -74,6 +82,92 @@ function toast(msg, kind = '') {
   $('toast-stack').appendChild(el);
   setTimeout(() => el.remove(), 3400);
 }
+
+const VOICE_TRANSPORT_LABELS = {
+  idle: 'Cursor gRPC',
+  'cursor-stream-stt': 'StreamStt (gRPC)',
+  'cursor-realtime-ws': 'grok-voice-3.0 (WS)',
+  'cursor-tts': 'TextToSpeech (gRPC)',
+  'browser-speech': 'Browser Speech',
+  simulated: 'No Cursor Token',
+};
+
+function updateVoiceWaveform(levels) {
+  const bars = document.querySelectorAll('#live-waveform span');
+  if (!bars.length || !levels?.length) return;
+  for (let i = 0; i < bars.length; i++) {
+    const val = levels[Math.min(levels.length - 1, i * 2)] || 0;
+    const h = Math.max(4, Math.min(22, Math.round(4 + (val / 255) * 18)));
+    bars[i].style.height = `${h}px`;
+  }
+}
+
+function updateVoiceUi(vs) {
+  const dicBtn = $('btn-voice-dictate');
+  const liveBtn = $('btn-voice-live');
+  const bar = $('live-voice-bar');
+  const statusEl = $('live-voice-status');
+  const transportEl = $('live-voice-transport');
+  const transcriptEl = $('live-voice-transcript');
+  const simBtn = $('btn-live-sim-turn');
+  const muteBtn = $('btn-live-mute');
+
+  if (dicBtn) {
+    dicBtn.classList.toggle('recording', Boolean(vs.dictating));
+    dicBtn.title = vs.dictating
+      ? `Stop dictation (${VOICE_TRANSPORT_LABELS[vs.transport] || 'Active'}) — F5`
+      : 'Voice dictation (F5 / Ctrl+Shift+Space — Cursor StreamStt)';
+  }
+  if (liveBtn) {
+    liveBtn.classList.toggle('active', Boolean(vs.liveActive));
+  }
+  if (!bar) return;
+
+  bar.classList.toggle('hidden', !vs.liveActive);
+  bar.classList.toggle('speaking', vs.liveStatus === 'speaking');
+  bar.classList.toggle('muted', vs.liveStatus === 'muted');
+  bar.classList.toggle('simulated', vs.liveStatus === 'simulated');
+  bar.classList.toggle('animating', vs.liveActive && !vs.muted && (vs.liveStatus === 'listening' || vs.liveStatus === 'speaking' || vs.liveStatus === 'thinking'));
+
+  const statusLabels = {
+    idle: 'Idle',
+    listening: 'Listening',
+    thinking: 'Thinking',
+    speaking: 'Speaking',
+    muted: 'Muted',
+    simulated: 'Simulated Mic',
+  };
+  if (statusEl) statusEl.textContent = statusLabels[vs.liveStatus] || vs.liveStatus;
+  if (transportEl) {
+    const label = VOICE_TRANSPORT_LABELS[vs.transport] || 'Cursor gRPC';
+    transportEl.textContent = vs.voiceId && vs.transport === 'cursor-realtime-ws' ? `${label} · ${vs.voiceId}` : label;
+  }
+  if (transcriptEl && vs.lastTranscript) transcriptEl.textContent = vs.lastTranscript;
+  if (simBtn) simBtn.classList.toggle('hidden', !vs.simulatedMic);
+  if (muteBtn) muteBtn.textContent = vs.muted ? 'Unmute' : 'Mute';
+}
+
+const voice = new VoiceController({
+  getConfig: () => state.status?.config || {},
+  getComposerValue: () => $('composer-input')?.value || '',
+  onTranscript: (text) => {
+    const input = $('composer-input');
+    if (input) {
+      input.value = text;
+      input.focus();
+    }
+  },
+  onLivePrompt: (text) => {
+    sendPrompt(text);
+  },
+  onLiveToolCall: async ({ request }) => {
+    const reply = await sendPrompt(request || 'Summarize git status in this workspace');
+    return reply || 'Completed agent request.';
+  },
+  onLevel: updateVoiceWaveform,
+  onStateChange: updateVoiceUi,
+  onToast: toast,
+});
 
 async function api(url, opts = {}) {
   const res = await fetch(url, {
@@ -437,19 +531,25 @@ async function sendPrompt(overridePrompt = null) {
   }
   if (rawPrompt === '/auth') { input.value = ''; openTab('grpc'); return; }
   if (rawPrompt === '/hub') { input.value = ''; openTab('hub'); return; }
-  if (rawPrompt === '/theme') { input.value = ''; toggleTheme(); return; }
-  if (rawPrompt === '/new') { input.value = ''; await createNewThread(); return; }
+  if (rawPrompt === '/theme') { input.value = ''; toggleTheme(); return ''; }
+  if (rawPrompt === '/new') { input.value = ''; await createNewThread(); return ''; }
+  if (rawPrompt === '/voice' || rawPrompt === '/voice live') { input.value = ''; await voice.toggleLive(); return ''; }
+  if (rawPrompt === '/voice dictate' || rawPrompt === '/record') { input.value = ''; await voice.toggleDictate(); return ''; }
   if (rawPrompt === '/cloud') {
     input.value = '';
     toast('Run in shell: grok cloud send -m "<task>" (requires git origin remote)', 'ok');
-    return;
+    return '';
+  }
+
+  if (voice.dictating) {
+    await voice.stopDictate();
   }
 
   if (!state.activeThreadId) {
     await createNewThread();
   }
-  if (!rawPrompt && !(state.activeThread?.comments || []).some((c) => c.pending)) return;
-  if (state.isStreaming) return;
+  if (!rawPrompt && !(state.activeThread?.comments || []).some((c) => c.pending)) return '';
+  if (state.isStreaming) return '';
 
   if (overridePrompt === null) input.value = '';
   hideAutocomplete();
@@ -465,6 +565,7 @@ async function sendPrompt(overridePrompt = null) {
   }
   renderMessages();
 
+  let finalAssistantText = '';
   try {
     const res = await fetch(`/api/threads/${encodeURIComponent(state.activeThreadId)}/send`, {
       method: 'POST',
@@ -513,10 +614,14 @@ async function sendPrompt(overridePrompt = null) {
           renderMessages();
         } else if (evName === 'done') {
           state.activeThread = data.thread;
+          finalAssistantText = data.message?.content || '';
           if (data.thread.artifacts?.length && rawPrompt.toLowerCase().startsWith('/plan')) {
             const latestArt = data.thread.artifacts[data.thread.artifacts.length - 1];
             state.artifactView.activeId = latestArt.id;
             openTab('artifacts');
+          }
+          if (voice.liveActive && finalAssistantText) {
+            voice.speakIfLive(finalAssistantText);
           }
         } else if (evName === 'error') {
           toast(data.error || 'Run failed', 'err');
@@ -535,6 +640,7 @@ async function sendPrompt(overridePrompt = null) {
     if (state.activeThreadId) await selectThread(state.activeThreadId, false).catch(() => renderMessages());
     else renderMessages();
   }
+  return finalAssistantText;
 }
 
 async function createNewThread() {
@@ -1022,10 +1128,11 @@ async function renderHubTab(body) {
 
 // ---------- gRPC & Auth Inspector Tab ----------
 async function renderGrpcAuthTab(body) {
-  const [auth, usage, hdrs] = await Promise.all([
+  const [auth, usage, hdrs, voiceStatus] = await Promise.all([
     api('/api/auth/status'),
     api('/api/usage'),
     api('/api/rpc/headers'),
+    api('/api/voice/status').catch(() => null),
   ]);
   const u = usage.normalized;
 
@@ -1038,6 +1145,19 @@ async function renderGrpcAuthTab(body) {
         <div class="meter-track"><div class="meter-fill ${p.percentUsed > 85 ? 'err' : p.percentUsed > 65 ? 'warn' : 'ok'}" style="width:${Math.min(100, p.percentUsed)}%"></div></div>
       </div>`).join('')}
       ${u.onDemand?.limitDollars != null ? `<div class="meter-row"><div class="meter-head"><span>On-Demand Spend</span><strong>$${(u.onDemand.usedDollars || 0).toFixed(2)} / $${u.onDemand.limitDollars.toFixed(2)}</strong></div><div class="meter-track"><div class="meter-fill" style="width:${Math.min(100, ((u.onDemand.usedDollars || 0) / Math.max(1, u.onDemand.limitDollars)) * 100)}%"></div></div></div>` : ''}
+    </div>
+
+    <div class="card">
+      <h3>Cursor Voice gRPC API ${voiceStatus?.live ? '<span class="tag ok">LIVE gRPC</span>' : '<span class="tag warn">FALLBACK</span>'}</h3>
+      <div class="muted" style="font-size:11px;margin-bottom:8px;">Voice ID: <strong>${escapeHtml(voiceStatus?.voiceId || 'ara')}</strong> · State: <code>${escapeHtml(voiceStatus?.voiceChat || 'UNKNOWN')}</code>${voiceStatus?.reason ? ` · ${escapeHtml(voiceStatus.reason)}` : ''}</div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>RPC / Relay</th><th>Mode</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>AiService/StreamStt</code></td><td>HTTP/2 BiDi</td><td>Primary dictation (16 kHz PCM16, Connect-JSON)</td></tr>
+        <tr><td><code>AiService/GetRealtimeVoice</code></td><td>Unary JSON</td><td>Live voice status &amp; default voice ID</td></tr>
+        <tr><td><code>AiService/MintRealtimeVoiceSecret</code></td><td>Unary + WS</td><td>Server-side relay to <code>grok-voice-3.0</code> (24 kHz)</td></tr>
+        <tr><td><code>AiService/TranscribeAudio</code></td><td>Unary Proto</td><td>Optional (may return 401 Upgrade to Pro)</td></tr>
+        <tr><td><code>AiService/TextToSpeech</code></td><td>Unary Proto</td><td>Optional (may return 401 Upgrade to Pro)</td></tr>
+      </tbody></table></div>
     </div>
 
     <div class="card">
@@ -1060,6 +1180,8 @@ ${escapeHtml(auth.keychainCommands.storeApiKey)}</div>
           <option value="getPlanInfo">DashboardService/GetPlanInfo</option>
           <option value="getEmail">AuthService/GetEmail</option>
           <option value="availableModels">AiService/AvailableModels</option>
+          <option value="getRealtimeVoice">AiService/GetRealtimeVoice</option>
+          <option value="mintRealtimeVoiceSecret">AiService/MintRealtimeVoiceSecret (redacted)</option>
         </select>
         <button id="btn-rpc-fire" class="btn-primary btn-xs">Send RPC</button>
       </div>
@@ -1087,7 +1209,8 @@ ${escapeHtml(auth.keychainCommands.storeApiKey)}</div>
   };
   $('btn-rpc-fire').onclick = async () => {
     const endpoint = $('rpc-endpoint-sel').value;
-    const res = await api('/api/rpc/call', { method: 'POST', body: JSON.stringify({ endpoint, payload: {} }) });
+    const payload = endpoint === 'mintRealtimeVoiceSecret' ? { surface: 'desk', language: (state.status?.config?.voiceLang || 'en').split('-')[0] } : {};
+    const res = await api('/api/rpc/call', { method: 'POST', body: JSON.stringify({ endpoint, payload }) });
     $('rpc-result-box').textContent = JSON.stringify(res, null, 2);
   };
   $('btn-env-inspect').onclick = async () => {
@@ -1205,6 +1328,39 @@ function openSettings() {
       <label class="checkbox-row"><input id="set-ghost" type="checkbox" ${cfg.ghostMode ? 'checked' : ''} /> Ghost Mode (<code>x-ghost-mode: true</code>)</label>
     </div>
     <div class="card">
+      <h3>Voice Mode &amp; Cursor Voice gRPC</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <select id="set-voice-backend" class="mini-select" title="Voice API transport">
+          <option value="auto">Auto (Cursor gRPC → Browser)</option>
+          <option value="cursor-grpc">Cursor Voice gRPC only</option>
+          <option value="browser">Browser Speech API only</option>
+        </select>
+        <select id="set-voice-id" class="mini-select" title="Cursor / xAI Realtime Voice ID">
+          <option value="ara">Voice: ara (default)</option>
+          <option value="rex">Voice: rex</option>
+          <option value="sal">Voice: sal</option>
+          <option value="eve">Voice: eve</option>
+          <option value="leo">Voice: leo</option>
+        </select>
+        <select id="set-voice-lang" class="mini-select" title="Speech language">
+          <option value="en-US">English (en-US)</option>
+          <option value="vi-VN">Vietnamese (vi-VN)</option>
+          <option value="zh-CN">Chinese (zh-CN)</option>
+          <option value="ja-JP">Japanese (ja-JP)</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:6px;font-size:12px;">
+        <label style="display:flex;align-items:center;gap:6px;">Speed <input id="set-voice-rate" type="range" min="0.7" max="1.6" step="0.1" value="${cfg.voiceRate ?? 1.0}" /></label>
+        <label style="display:flex;align-items:center;gap:6px;">Volume <input id="set-voice-vol" type="range" min="0.1" max="1.0" step="0.1" value="${cfg.voiceVolume ?? 0.9}" /></label>
+      </div>
+      <select id="set-voice-name" class="mini-select" style="width:100%;margin-bottom:6px;" title="Browser TTS fallback voice">
+        <option value="">Browser TTS fallback: System default</option>
+        ${listSpeechVoices().slice(0, 40).map((v) => `<option value="${escapeHtml(v.name)}">${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('')}
+      </select>
+      <label class="checkbox-row"><input id="set-voice-spoken" type="checkbox" ${cfg.voiceSpokenReplies !== false ? 'checked' : ''} /> Speak assistant replies in Live Voice mode</label>
+      <label class="checkbox-row"><input id="set-voice-approvals" type="checkbox" ${cfg.voiceApprovals !== false ? 'checked' : ''} /> Allow voice tool approvals (<code>send_task</code> loop)</label>
+    </div>
+    <div class="card">
       <h3>Backend &amp; Hub</h3>
       <div style="display:flex;gap:8px;align-items:center;">
         <select id="set-backend" class="mini-select">
@@ -1224,6 +1380,10 @@ function openSettings() {
   $('set-theme').value = cfg.theme || 'dark';
   $('set-width').value = cfg.conversationWidth || 'comfortable';
   $('set-backend').value = cfg.backend || 'auto';
+  $('set-voice-backend').value = cfg.voiceBackend || 'auto';
+  $('set-voice-id').value = cfg.voiceId || 'ara';
+  $('set-voice-lang').value = cfg.voiceLang || 'en-US';
+  if (cfg.voiceName) $('set-voice-name').value = cfg.voiceName;
   $('btn-save-settings').onclick = async () => {
     await api('/api/config', {
       method: 'PATCH',
@@ -1236,6 +1396,14 @@ function openSettings() {
         ghostMode: $('set-ghost').checked,
         backend: $('set-backend').value,
         autoAdoptOnIdle: $('set-autoadopt').checked,
+        voiceBackend: $('set-voice-backend').value,
+        voiceId: $('set-voice-id').value,
+        voiceLang: $('set-voice-lang').value,
+        voiceName: $('set-voice-name').value,
+        voiceRate: Number($('set-voice-rate').value || 1.0),
+        voiceVolume: Number($('set-voice-vol').value || 0.9),
+        voiceSpokenReplies: $('set-voice-spoken').checked,
+        voiceApprovals: $('set-voice-approvals').checked,
       }),
     });
     $('settings-modal').classList.add('hidden');
@@ -1257,6 +1425,8 @@ function renderPalette(q) {
   const query = q.toLowerCase().trim();
   const items = [
     ...['review', 'files', 'terminal', 'artifacts', 'workflows', 'plugins', 'hub', 'grpc', 'compare'].map((k) => ({ label: `Open ${TAB_TITLES[k]}`, meta: 'Panel', run: () => openTab(k) })),
+    { label: 'Voice Dictation (Cursor StreamStt)', meta: 'F5', run: () => voice.toggleDictate() },
+    { label: 'Start / Stop Live Voice Mode (grok-voice-3.0)', meta: 'F6', run: () => voice.toggleLive() },
     { label: 'New conversation', meta: 'Action', run: () => createNewThread() },
     { label: 'Toggle Dark / Light theme', meta: 'Theme', run: () => toggleTheme() },
     { label: 'Toggle Split View', meta: 'Ctrl+D', run: () => toggleSplit() },
@@ -1295,6 +1465,17 @@ function wireEvents() {
   $('btn-auth-footer').onclick = () => openTab('grpc');
   $('btn-quota-pill').onclick = () => openTab('grpc');
   $('btn-cloud-send').onclick = () => toast('Cloud send: grok cloud send -m "<task>" (requires git origin)', 'ok');
+  $('btn-voice-dictate').onclick = () => voice.toggleDictate();
+  $('btn-voice-live').onclick = () => voice.toggleLive();
+  $('btn-live-mute').onclick = () => voice.toggleMute();
+  $('btn-live-interrupt').onclick = () => voice.interruptSpeech();
+  $('btn-live-end').onclick = () => voice.stopLive();
+  $('btn-live-sim-turn').onclick = async () => {
+    const sample = 'Summarize git status in this workspace';
+    voice._setLiveStatus('thinking', `Simulated spoken turn: "${sample}"`, 'simulated');
+    const sent = await voice.sendRealtimeText(sample);
+    if (!sent) await sendPrompt(sample);
+  };
   $('btn-toggle-theme').onclick = toggleTheme;
   $('btn-split-pane').onclick = toggleSplit;
   $('btn-close-split').onclick = toggleSplit;
@@ -1568,6 +1749,8 @@ function wireEvents() {
       const reopened = state.closedTabs.pop();
       if (reopened) openTab(reopened.type, { title: reopened.title });
     } else if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); openTab('files'); }
+    else if (e.key === 'F5' || (mod && e.shiftKey && e.code === 'Space')) { e.preventDefault(); voice.toggleDictate(); }
+    else if (e.key === 'F6') { e.preventDefault(); voice.toggleLive(); }
     else if (e.key === 'Escape') {
       $('palette-modal').classList.add('hidden');
       $('settings-modal').classList.add('hidden');

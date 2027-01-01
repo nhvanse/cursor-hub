@@ -124,6 +124,15 @@ export function defaultConfig() {
     },
     conversationWidth: 'comfortable', // comfortable | wide
     notificationsEnabled: true,
+    voiceLang: 'en-US',
+    voiceBackend: 'auto', // auto | cursor-grpc | browser
+    voiceId: 'ara',
+    voiceIdleSeconds: 600,
+    voiceName: '',
+    voiceRate: 1.0,
+    voiceVolume: 0.9,
+    voiceSpokenReplies: true,
+    voiceApprovals: true,
   };
 }
 
@@ -183,8 +192,10 @@ export function redactSensitive(input) {
   // CLI csrf_token flags & headers
   str = str.replace(/(--csrf[_-]token[=\s]+)[^\s"']+/gi, '$1[REDACTED]');
   str = str.replace(/((?:x-codeium-csrf-token|x-antigravity-csrf-token|x-cursor-auth|authorization)["']?\s*[:=]\s*["']?)[^"',\s}]+/gi, '$1[REDACTED]');
+  // xAI Realtime Voice subprotocol secret
+  str = str.replace(/(xai-client-secret\.)[A-Za-z0-9._~-]+/gi, '$1[REDACTED]');
   // JSON secret fields
-  str = str.replace(/("(?:accessToken|refreshToken|access_token|refresh_token|apiKey|api_key|authToken|token|password|secret)"\s*:\s*")[^"]+(")/gi, '$1[REDACTED]$2');
+  str = str.replace(/("(?:accessToken|refreshToken|access_token|refresh_token|apiKey|api_key|authToken|clientSecret|client_secret|token|password|secret)"\s*:\s*")[^"]+(")/gi, '$1[REDACTED]$2');
   return str;
 }
 

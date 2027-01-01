@@ -11,15 +11,22 @@ import { redactSensitive, maskSecret } from '../src/config.mjs';
 import {
   ConnectStreamDecoder,
   buildCursorHeaders,
+  decodeTextToSpeechResponse,
+  decodeTranscribeAudioResponse,
   decodeWireFields,
   encodeConnectEnvelope,
   encodeField,
+  encodeStreamSttFrames,
+  encodeTextToSpeechRequest,
+  encodeTranscribeAudioRequest,
   encodeUnifiedChatRequest,
   encodeVarint,
   extractChatTextFromProto,
   generateCursorChecksum,
+  normalizeVoiceLanguage,
   uuidv5Dns,
 } from '../src/proto.mjs';
+import { buildRealtimeWsUrl, buildSessionUpdatePayload } from '../src/realtime-voice.mjs';
 import { normalizeUsageResponse } from '../src/grpc-client.mjs';
 import { parseStreamJsonEvent } from '../src/cli-adapter.mjs';
 import { parseBridgeReadyLine, READY_LINE_PREFIX } from '../src/sdk-bridge.mjs';
@@ -150,4 +157,62 @@ test('CLI stream-json intercepts fabricated AskQuestion skip & SDK bridge ready 
     `${READY_LINE_PREFIX}${JSON.stringify({ schemaVersion: 1, transport: 'tcp', protocol: 'connect', host: '127.0.0.1', port: 49152 })}`
   );
   assert.equal(ready.url, 'http://127.0.0.1:49152');
+});
+
+test('Cursor Voice gRPC codecs (StreamStt, TranscribeAudio, TextToSpeech), realtime payload, and secret redaction', () => {
+  // Language normalization
+  assert.equal(normalizeVoiceLanguage('vi-VN'), 'vi');
+  assert.equal(normalizeVoiceLanguage('en-US'), 'en');
+
+  // StreamStt 5-byte Connect-JSON envelope sequence
+  const frames = encodeStreamSttFrames(['PCMCHUNK1', 'PCMCHUNK2'], 'vi-VN');
+  assert.equal(frames.length, 5); // config + 2 audio + TYPE_STOP + end-stream
+  const dec = new ConnectStreamDecoder();
+  const decoded = dec.feed(Buffer.concat(frames));
+  assert.equal(decoded.length, 5);
+  assert.equal(decoded[0].flags, 0x00);
+  assert.deepEqual(JSON.parse(decoded[0].payload.toString('utf8')), { config: { language: 'vi' } });
+  assert.deepEqual(JSON.parse(decoded[1].payload.toString('utf8')), { audio: { pcm16: 'PCMCHUNK1' } });
+  assert.deepEqual(JSON.parse(decoded[2].payload.toString('utf8')), { audio: { pcm16: 'PCMCHUNK2' } });
+  assert.deepEqual(JSON.parse(decoded[3].payload.toString('utf8')), { control: { type: 'TYPE_STOP' } });
+  assert.equal(decoded[4].flags, 0x02);
+  assert.equal(decoded[4].kind, 'end-stream');
+
+  // TranscribeAudio protobuf encode/decode
+  const trReq = encodeTranscribeAudioRequest(Buffer.from('RIFFWAVE'), 'audio/wav', 'en-US');
+  const trFields = decodeWireFields(trReq);
+  assert.equal(trFields.find((f) => f.fieldNumber === 1).bytes.toString('utf8'), 'RIFFWAVE');
+  assert.equal(trFields.find((f) => f.fieldNumber === 2).bytes.toString('utf8'), 'audio/wav');
+  assert.equal(trFields.find((f) => f.fieldNumber === 3).bytes.toString('utf8'), 'en');
+
+  const trRespRaw = Buffer.concat([encodeField(1, 2, 'Check git status'), encodeField(2, 0, 240)]);
+  assert.deepEqual(decodeTranscribeAudioResponse(trRespRaw), { text: 'Check git status', transcriptionTimeMs: 240 });
+
+  // TextToSpeech protobuf encode/decode (includes wire type 5 float32 speed)
+  const ttsReq = encodeTextToSpeechRequest('All tests pass', { voiceId: 'ara', language: 'en-US', speed: 1.25, withTimestamps: true });
+  const ttsFields = decodeWireFields(ttsReq);
+  assert.equal(ttsFields.find((f) => f.fieldNumber === 1).bytes.toString('utf8'), 'All tests pass');
+  assert.equal(ttsFields.find((f) => f.fieldNumber === 2).bytes.toString('utf8'), 'ara');
+  assert.equal(ttsFields.find((f) => f.fieldNumber === 4).wireType, 5);
+  assert.equal(ttsFields.find((f) => f.fieldNumber === 4).bytes.readFloatLE(0), 1.25);
+
+  const ttsRespRaw = Buffer.concat([encodeField(1, 2, Buffer.from([1, 2, 3, 4])), encodeField(2, 2, 'audio/mpeg'), encodeField(3, 0, 180)]);
+  const ttsDecoded = decodeTextToSpeechResponse(ttsRespRaw);
+  assert.equal(ttsDecoded.mimeType, 'audio/mpeg');
+  assert.equal(ttsDecoded.synthesisTimeMs, 180);
+  assert.deepEqual([...ttsDecoded.audio], [1, 2, 3, 4]);
+
+  // xAI Realtime URL + session.update (AudioFormat must be object, not string "pcm16")
+  const wsUrl = buildRealtimeWsUrl('wss://api.x.ai/v1/realtime?strip_transcript_speech_tags=true', 'grok-voice-3.0');
+  assert.ok(wsUrl.includes('model=grok-voice-3.0'));
+  const upd = buildSessionUpdatePayload({ voiceId: 'ara', language: 'vi-VN', speed: 1.0 });
+  assert.deepEqual(upd.session.audio.input.format, { type: 'audio/pcm', rate: 24000 });
+  assert.deepEqual(upd.session.audio.output.format, { type: 'audio/pcm', rate: 24000 });
+  assert.equal(upd.session.audio.input.transcription.language_hint, 'vi');
+  assert.equal(upd.session.tools[0].name, 'send_task');
+
+  // clientSecret & xai-client-secret redaction
+  const scrubbed = redactSensitive('{"clientSecret":"cs_live_secret_999"} xai-client-secret.ephemeral_abc123');
+  assert.ok(!scrubbed.includes('cs_live_secret_999'));
+  assert.ok(!scrubbed.includes('ephemeral_abc123'));
 });

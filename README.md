@@ -40,6 +40,10 @@ All screenshots below are captured directly from the running loopback server (`n
 
 ![Light mode workspace with built-in vs. AGY Hub parity table](./docs/screenshots/07-light-mode-parity.png)
 
+### Voice Dictation (`F5`) & Live Voice Mode (`F6`, Cursor Voice gRPC)
+
+![Live Voice Mode bar with waveform, transport pill, Simulate, Mute, Interrupt, and End controls](./docs/screenshots/08-live-voice-mode.png)
+
 ## Quick Start
 
 ```bash
@@ -114,6 +118,8 @@ See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `secu
 | `Ctrl/Cmd + D` | Split conversation view right |
 | `Ctrl/Cmd + P` | Open Files browser |
 | `Ctrl/Cmd + Shift + T` | Reopen last closed tab |
+| `F5` / `Ctrl+Shift+Space` | Toggle voice dictation (`AiService/StreamStt` + browser fallback) |
+| `F6` | Toggle two-way Live Voice mode (`MintRealtimeVoiceSecret` → `grok-voice-3.0`) |
 | `Esc` | Close active modal or autocomplete |
 
 ## Troubleshooting
@@ -121,6 +127,7 @@ See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `secu
 - **Port `4400` already in use**: Restart with `node ./bin/cursor-hub.mjs --hub --hub-port 4401` (and match both sides if forwarding over `ssh -L`).
 - **`401 Unauthorized Host` / `403 Forbidden Origin`**: Always open `http://127.0.0.1:<port>/#t=<token>` (not a LAN IP) and keep local and remote `ssh -L` port numbers identical.
 - **macOS Keychain prompt denied**: Enable **Settings → Allow reading `cursor-access-token` from macOS Keychain** (or **Allow decrypting Cursor.app `Cursor Safe Storage` v10 tokens**) and click **Read Keychain Now** inside **gRPC & Auth**.
+- **Voice RPC fallback / `Upgrade to Pro.`**: Dictation prefers `AiService/StreamStt` (works without Pro-only unary `TranscribeAudio`). Live Voice uses `MintRealtimeVoiceSecret` → server-side xAI Realtime WebSocket (`grok-voice-3.0`), keeping `clientSecret` strictly on the server. When unauthenticated or without a mic, Cursor Hub transparently shows `Browser Speech` or `Simulated Mic` with a `Simulate` button.
 
 ## Running Tests
 
@@ -128,7 +135,7 @@ See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `secu
 npm test
 ```
 
-Runs `node --test` (`12/12` tests) covering `Cursor Safe Storage` v10/v11 crypto roundtrips, JWT/redaction, Jyh checksum, Connect-RPC 5-byte envelopes, protobuf wire codec, `GetCurrentPeriodUsage` normalization, CLI `stream-json` safety guard, SDK bridge handshake, path-jailed file/customization scanning (`403` on traversal), real Git diff/stage/commit lifecycle, Markdown/Mermaid SVG/Diff XSS safety, DOM ID integrity, and end-to-end HTTP loopback security + SSE streaming.
+Runs `node --test` (`13/13` tests) covering `Cursor Safe Storage` v10/v11 crypto roundtrips, JWT/clientSecret redaction, Jyh checksum, Connect-RPC 5-byte envelopes, protobuf wire codec (including `StreamStt`, `TranscribeAudio`, and `TextToSpeech` float32), xAI Realtime `session.update` payload validation, `GetCurrentPeriodUsage` normalization, CLI `stream-json` safety guard, SDK bridge handshake, path-jailed file/customization scanning (`403` on traversal), real Git diff/stage/commit lifecycle, Markdown/Mermaid SVG/Diff XSS safety, DOM ID integrity, and end-to-end HTTP loopback security + SSE streaming + `/api/voice/*` routes.
 
 ## License
 

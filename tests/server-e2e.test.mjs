@@ -157,6 +157,33 @@ test('end-to-end loopback security, #t= bootstrap auth, SSE chat, artifacts, ter
     assert.equal(rpcCall.live, false);
     assert.ok(rpcCall.simulatedHint);
 
+    // Cursor Voice gRPC routes (honest unauthenticated/fallback responses when no Cursor token is attached)
+    const vStatus = await (await fetch(`${base}/api/voice/status`, { headers: hdrs })).json();
+    assert.equal(vStatus.simulated, true);
+    assert.equal(vStatus.voiceId, 'ara');
+    assert.equal(vStatus.endpoints.streamStt, '/aiserver.v1.AiService/StreamStt');
+    assert.equal(vStatus.endpoints.mintRealtimeVoiceSecret, '/aiserver.v1.AiService/MintRealtimeVoiceSecret');
+
+    const vSttBad = await fetch(`${base}/api/voice/stream-stt`, { method: 'POST', headers: hdrs, body: JSON.stringify({}) });
+    assert.equal(vSttBad.status, 400);
+    const vSttUnauth = await fetch(`${base}/api/voice/stream-stt`, { method: 'POST', headers: hdrs, body: JSON.stringify({ chunks: ['AAAA'] }) });
+    assert.equal(vSttUnauth.status, 401);
+
+    const vTrans = await fetch(`${base}/api/voice/transcribe`, { method: 'POST', headers: hdrs, body: JSON.stringify({ audioBase64: 'AAAA' }) });
+    assert.equal(vTrans.status, 401);
+    assert.equal((await vTrans.json()).fallbackRecommended, 'stream-stt');
+
+    const vTts = await fetch(`${base}/api/voice/tts`, { method: 'POST', headers: hdrs, body: JSON.stringify({ text: 'Hello' }) });
+    assert.equal(vTts.status, 401);
+    assert.equal((await vTts.json()).fallbackRecommended, 'browser');
+
+    const vSecret = await fetch(`${base}/api/voice/realtime-secret`, { method: 'POST', headers: hdrs, body: JSON.stringify({ language: 'en-US' }) });
+    assert.equal(vSecret.status, 401);
+    assert.equal((await vSecret.json()).hasClientSecret, false);
+
+    const vStart = await fetch(`${base}/api/voice/realtime/start`, { method: 'POST', headers: hdrs, body: JSON.stringify({ language: 'en-US' }) });
+    assert.equal(vStart.status, 401);
+
     // CLI subcommands smoke
     const cliStatus = execFileSync('node', ['./bin/cursor-hub.mjs', 'status', '--json'], { encoding: 'utf8' });
     const parsedCli = JSON.parse(cliStatus);

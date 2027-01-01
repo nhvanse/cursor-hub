@@ -101,6 +101,11 @@ You can test encoding/decoding envelopes interactively inside **gRPC & Auth → 
 | Account email | `POST /aiserver.v1.AuthService/GetEmail` | Connect-JSON `{}`. |
 | Model catalog | `POST /aiserver.v1.AiService/AvailableModels` | Account-scoped available models. |
 | Streaming chat | `POST /aiserver.v1.ChatService/StreamUnifiedChatWithTools` | HTTP/2 (`node:http2`) `application/connect+proto` with pure-JS protobuf encoding and gzip-aware envelope decoding. |
+| Voice status | `POST /aiserver.v1.AiService/GetRealtimeVoice` | Connect-JSON `{}`. Returns `{ voiceId: "ara", voiceChat: "VOICE_CHAT_STATE_ON" }`. |
+| Mint live voice secret | `POST /aiserver.v1.AiService/MintRealtimeVoiceSecret` | Connect-JSON `{ surface: "desk", language: "en" }`. Returns `{ clientSecret, model: "grok-voice-3.0", websocketUrl, voiceId, idleSeconds }`. `clientSecret` is kept strictly server-side by `src/realtime-voice.mjs`. |
+| Streaming dictation | `POST /aiserver.v1.AiService/StreamStt` | **Primary dictation path.** HTTP/2 (`node:http2`) BiDi `application/connect+json` with 5-byte envelopes (`config` → `audio.pcm16` 16 kHz mono → `control: TYPE_STOP` → `flags=0x02 {}`). |
+| Unary dictation | `POST /aiserver.v1.AiService/TranscribeAudio` | Optional `application/proto` (`bytes audio = 1; string mime_type = 2; optional string language = 3`). Note: may return `401 "Upgrade to Pro."` on non-Pro accounts. |
+| Unary TTS | `POST /aiserver.v1.AiService/TextToSpeech` | Optional `application/proto` (`string text = 1; optional string voice_id = 2; optional string language = 3; optional float speed = 4; optional bool with_timestamps = 5`). May return `401 "Upgrade to Pro."`. |
 | OAuth refresh | `POST /oauth/token` | JSON `{ grant_type: "refresh_token", client_id: "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB", refresh_token }`. Automatically retried on HTTP `401`. |
 
 ### Avoiding the `bonusSpend` Inflation Bug
@@ -109,7 +114,29 @@ On individual Pro/Pro+/Ultra and Team seats, `planUsage.totalSpend` equals `incl
 
 ---
 
-## 5. `cursor-sdk-bridge` (`sdk.v1`)
+## 5. Cursor Voice gRPC & xAI Realtime WebSocket Relay
+
+Cursor Hub implements **two independent voice channels** matching Cursor desktop (`src/realtime-voice.mjs`, `src/grpc-client.mjs`, `src/public/voice.js`):
+
+1. **Voice Dictation (`F5` / `Ctrl+Shift+Space` / `/voice dictate`):**
+   - Captures **16 kHz mono PCM16** in the browser via Web Audio and POSTs chunks to `POST /api/voice/stream-stt`.
+   - The Node server opens HTTP/2 `POST https://api2.cursor.sh/aiserver.v1.AiService/StreamStt` (`content-type: application/connect+json`, `connect-protocol-version: 1`) and writes:
+     1. `{"config":{"language":"en"}}` (`flags=0x00`)
+     2. `{"audio":{"pcm16":"<base64>"}}` × N (`flags=0x00`)
+     3. `{"control":{"type":"TYPE_STOP"}}` (`flags=0x00`)
+     4. `{}` (`flags=0x02`, end-stream)
+   - Decodes partial and final (`KIND_FINAL`) transcript frames; falls back cleanly to browser `SpeechRecognition` when unauthenticated.
+2. **Two-Way Live Voice Mode (`F6` / `Live` pill / `/voice live`):**
+   - Browser calls `POST /api/voice/realtime/start`; the server calls `AiService/MintRealtimeVoiceSecret` and opens a server-side WebSocket (Node 22 global `WebSocket`) to `wss://api.x.ai/v1/realtime?...&model=grok-voice-3.0` using subprotocol `xai-client-secret.<clientSecret>`.
+   - **Security:** `clientSecret` never leaves the server (and `redactSensitive()` scrubs both `"clientSecret"` JSON fields and `xai-client-secret.*` strings). Browser interacts strictly via loopback SSE (`GET /api/voice/realtime/:id/events`) and POST (`/audio`, `/text`, `/tool-output`, `/interrupt`, `DELETE`).
+   - Sends `session.update` with `format: { type: "audio/pcm", rate: 24000 }` objects (NOT `"pcm16"` string), `transcription.model: "grok-transcribe"`, and a `send_task` function tool so spoken coding requests execute inside the active Hub thread and speak the result back.
+   - Note: On networks where `api.x.ai` system DNS is poisoned or blocked, configure an appropriate system DNS/DoH resolver or proxy before starting Live Voice.
+3. **Optional Pro-Gated Unary RPCs:**
+   - `POST /api/voice/transcribe` (`TranscribeAudio`) and `POST /api/voice/tts` (`TextToSpeech`) use exact `application/proto` field encodings; `401 "Upgrade to Pro."` errors return `upgradeRequired: true` and transparently fall back to `StreamStt` / browser `speechSynthesis`.
+
+---
+
+## 6. `cursor-sdk-bridge` (`sdk.v1`)
 
 `src/sdk-bridge.mjs` implements the ready-line discovery handshake documented by `cursor/sdk-bridge`:
 

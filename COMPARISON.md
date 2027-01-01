@@ -46,9 +46,13 @@
 | :---: | :---: |
 | ![Split diff review](./docs/screenshots/03-review-split-diff.png) | ![gRPC and Auth inspector](./docs/screenshots/04-grpc-auth-inspector.png) |
 
-| Hub Manager (`pengzuhao/agy-hub` parity) | Light Mode & Built-In Parity Matrix |
+| Hub Manager (`pengzuhao/agy-hub` parity) | Live Voice Mode (`F6` / Cursor Voice gRPC) |
 | :---: | :---: |
-| ![Hub Manager](./docs/screenshots/05-hub-manager.png) | ![Light mode parity](./docs/screenshots/07-light-mode-parity.png) |
+| ![Hub Manager](./docs/screenshots/05-hub-manager.png) | ![Live Voice Mode](./docs/screenshots/08-live-voice-mode.png) |
+
+| Light Mode & Built-In Parity Matrix | |
+| :---: | :---: |
+| ![Light mode parity](./docs/screenshots/07-light-mode-parity.png) | |
 
 ---
 
@@ -61,6 +65,8 @@
 | Project-grouped threads, pin/fork/delete | Yes | No | Yes | **Parity** |
 | Split pane (`Ctrl+D`) & Command Palette (`Ctrl+K`) | Yes | No | Yes | **Parity** |
 | Slash `/` & `@` file mention menus | Yes | No | Yes | **Parity** |
+| Voice Dictation (`F5` / `/voice dictate` / `/record`) | Yes | No | **Yes (`AiService/StreamStt` + Browser fallback)** | **Cursor Native** |
+| Live Voice Mode (`F6` / `/voice live` / `Live` button) | Yes | No | **Yes (`MintRealtimeVoiceSecret` → `grok-voice-3.0` WS relay)** | **Cursor Native** |
 | Git Review diffs + inline comments + Commit/Push | Yes | No | Yes | **Parity** |
 | Files tree + code viewer + Quote | Yes | No | Yes | **Parity** |
 | Multi-tab Terminal | Yes | No | Yes | **Parity** |

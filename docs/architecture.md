@@ -27,8 +27,9 @@ flowchart LR
 | `src/logger.mjs` | Rotating 5 MB redacted daemon logger writing to `~/.cursor-hub/cursor-hub.log` (mode `0600`) with live listener broadcast for SSE log streaming. |
 | `src/security.mjs` | Loopback `Host` (`localhost`/`127.0.0.1`/`[::1]` + matching port) and `Origin` validator, timing-safe `#t=<token>` bootstrap exchange, and `HttpOnly; SameSite=Strict` session cookies. |
 | `src/auth.mjs` | Multi-source credential resolver: `CURSOR_API_KEY` → macOS Keychain (`cursor-access-token`, `cursor-refresh-token`, `cursor-api-key` for `cursor-user`) → `~/.cursor/auth.json` → Cursor.app `state.vscdb` (including Electron `safeStorage` `v10`/`v11` AES-128-CBC decryption). |
-| `src/proto.mjs` | Pure-JS protobuf wire encoder/decoder, 5-byte Connect envelope framer/streaming decoder (`0`=raw proto, `1`=gzip proto, `2`=end/JSON, `3`=gzip JSON), UUIDv5 session IDs, Jyh cipher `x-cursor-checksum`, and Cursor App header builder. |
-| `src/grpc-client.mjs` | Native `node:http2` streaming client and HTTP/1.1 Connect-JSON unary client for `api2.cursor.sh/aiserver.v1.*`, automatic `401` OAuth refresh retry, and percentage-pool usage normalizer. |
+| `src/proto.mjs` | Pure-JS protobuf wire encoder/decoder (incl. `TranscribeAudio`, `TextToSpeech` float32), 5-byte Connect envelope framer/streaming decoder (`StreamStt` Connect-JSON + proto), UUIDv5 session IDs, Jyh cipher `x-cursor-checksum`, and Cursor App header builder. |
+| `src/grpc-client.mjs` | Native `node:http2` streaming client (`StreamUnifiedChatWithTools`, `StreamStt`) and unary Connect-JSON/Proto client (`GetCurrentPeriodUsage`, `GetRealtimeVoice`, `MintRealtimeVoiceSecret`, `TranscribeAudio`, `TextToSpeech`), automatic `401` OAuth refresh retry, and percentage-pool usage normalizer. |
+| `src/realtime-voice.mjs` | Server-side relay for `AiService/MintRealtimeVoiceSecret` → Node 22 `WebSocket` (`wss://api.x.ai/v1/realtime`, `grok-voice-3.0`), keeping `clientSecret` strictly server-side while bridging audio, transcripts, and `send_task` tool calls over loopback SSE + POST. |
 | `src/cli-adapter.mjs` | Detects `grok` (v2.x unified) / `cursor-agent` / `agent`, probes `status --format json` and models, spawns `-p --output-format stream-json`, and guards against print-mode fabricated `AskQuestion` skips (`tiann/hapi#784`). |
 | `src/sdk-bridge.mjs` | Locates/spawns `cursor-sdk-bridge`, parses the `cursor-sdk-bridge ready {...}` handshake line, reads the bearer token file, and dispatches `sdk.v1` Connect unary RPCs. |
 | `src/simulator.mjs` | Clearly labeled `SIMULATED` backend grounded in real local directory listings and real Git status so every panel remains interactive without a live CLI binary or Cursor token. |
@@ -37,8 +38,8 @@ flowchart LR
 | `src/terminal.mjs` | Multi-tab streaming shell session runner over SSE with persistent `cwd` (`cd` interception), command history, and `SIGTERM` interruption. |
 | `src/process-scanner.mjs` | Scans `ps` output for managed/stray `cursor-hub` server processes (excluding shell wrappers & one-shot subcommands), `cursor-agent`/`grok`, and `cursor-sdk-bridge`, checking executable inode staleness on Linux. |
 | `src/store.mjs` | Atomic JSON persistence under `~/.cursor-hub/data/` for threads, messages, artifacts (mirrored to disk for Refresh), subagents, inline review comments, and scheduled tasks. |
-| `src/server.mjs` | Loopback HTTP/1.1 + SSE API server and static UI host (`src/public/*`). |
-| `src/public/*` | Zero-dependency Vanilla HTML/CSS/JS SPA matching `agy --hub` layout (`index.html`, `styles.css`, `app.js`, `markdown.js` with inline SVG Mermaid flowcharts, `diff.js` for stacked & split diffs). |
+| `src/server.mjs` | Loopback HTTP/1.1 + SSE API server (including `/api/voice/*` routes) and static UI host (`src/public/*`). |
+| `src/public/*` | Zero-dependency Vanilla HTML/CSS/JS SPA matching `agy --hub` layout (`index.html`, `styles.css`, `app.js`, `voice.js` for `F5`/`F6` Cursor Voice gRPC + browser fallback, `markdown.js` with inline SVG Mermaid flowcharts, `diff.js` for stacked & split diffs). |
 
 ## Bootstrap Auth & Session Flow
 

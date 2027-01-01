@@ -139,6 +139,27 @@
               <div id="pending-chips" class="pending-chips hidden"></div>
               <div id="autocomplete-menu" class="autocomplete-menu hidden" role="listbox"></div>
 
+              <div id="live-voice-bar" class="live-voice-bar hidden" aria-label="Live Voice Mode">
+                <div class="live-voice-left">
+                  <div id="live-waveform" class="live-waveform" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                  <div class="live-voice-meta">
+                    <div class="live-voice-head">
+                      <span id="live-voice-status" class="live-voice-status">Listening</span>
+                      <span id="live-voice-transport" class="live-transport-badge">Cursor gRPC</span>
+                    </div>
+                    <span id="live-voice-transcript" class="live-voice-transcript">Speak naturally to Cursor / Grok Build…</span>
+                  </div>
+                </div>
+                <div class="live-voice-actions">
+                  <button id="btn-live-sim-turn" class="btn-secondary btn-xs hidden" title="Send a sample spoken prompt (no mic detected)">Simulate</button>
+                  <button id="btn-live-mute" class="btn-secondary btn-xs" title="Mute / unmute microphone">Mute</button>
+                  <button id="btn-live-interrupt" class="btn-secondary btn-xs" title="Stop spoken reply">Interrupt</button>
+                  <button id="btn-live-end" class="btn-danger btn-xs" title="End Live Voice (F6)">End</button>
+                </div>
+              </div>
+
               <div class="composer-box">
                 <textarea id="composer-input" rows="2" placeholder="Ask Cursor / Grok Build anything… (type / for commands, @ for files)" aria-label="Message composer"></textarea>
                 <div class="composer-toolbar">
@@ -177,6 +198,13 @@
                     <button id="btn-cloud-send" class="icon-btn-sm" title="Send to cloud agent (&amp;)" aria-label="Cloud send">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
                     </button>
+                    <button id="btn-voice-dictate" class="voice-btn" title="Voice dictation (F5 / Ctrl+Shift+Space)" aria-label="Voice dictation">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+                    </button>
+                    <button id="btn-voice-live" class="live-btn" title="Start Live Voice mode (F6)" aria-label="Live Voice mode">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>
+                      <span>Live</span>
+                    </button>
                     <button id="btn-stop" class="btn-stop hidden" title="Stop generation">Stop</button>
                     <button id="btn-send" class="btn-send" title="Send message (Enter)" aria-label="Send message">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
@@ -185,7 +213,7 @@
                 </div>
               </div>
               <div class="composer-hint">
-                <span class="hint-text"><kbd>Enter</kbd> send · <kbd>/</kbd> cmds · <kbd>@</kbd> files · <kbd>Ctrl+Shift+B</kbd> panel</span>
+                <span class="hint-text"><kbd>Enter</kbd> send · <kbd>/</kbd> cmds · <kbd>F5</kbd> voice · <kbd>F6</kbd> live · <kbd>Ctrl+Shift+B</kbd> panel</span>
                 <span id="composer-port-label" class="hint-port">127.0.0.1:4400</span>
               </div>
             </div>

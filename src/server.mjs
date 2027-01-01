@@ -24,6 +24,7 @@ import { discoverWorkspaces, listWorkspaceTree, readWorkspaceFile, scanCustomiza
 import { scanHubProcesses, terminateStrayProcesses } from './process-scanner.mjs';
 import { store } from './store.mjs';
 import { terminals } from './terminal.mjs';
+import { realtimeVoiceRelay } from './realtime-voice.mjs';
 import { HubSecurity } from './security.mjs';
 import { logger } from './logger.mjs';
 
@@ -383,7 +384,8 @@ export async function createHubServer(options = {}) {
         try {
           const client = new CursorGrpcClient();
           const resRpc = await client.unaryJson(rpcPath, body.payload || {});
-          return sendJson(res, 200, { live: true, ...resRpc });
+          const safeData = JSON.parse(redactSensitive(resRpc.data || {}));
+          return sendJson(res, 200, { live: true, ...resRpc, data: safeData });
         } catch (err) {
           return sendJson(res, 200, {
             live: false,
@@ -391,6 +393,253 @@ export async function createHubServer(options = {}) {
             error: redactSensitive(err.message),
             simulatedHint: endpointKey === 'getCurrentPeriodUsage' ? getSimulatedUsage().rawUsage : null,
           });
+        }
+      }
+
+      // ---- Cursor Voice gRPC & xAI Realtime Relay ----
+      if (pathname === '/api/voice/status' && method === 'GET') {
+        const curCfg = loadConfig();
+        const auth = await resolveAuthCredentials();
+        const endpoints = {
+          getRealtimeVoice: CURSOR_RPC_ENDPOINTS.getRealtimeVoice,
+          mintRealtimeVoiceSecret: CURSOR_RPC_ENDPOINTS.mintRealtimeVoiceSecret,
+          streamStt: CURSOR_RPC_ENDPOINTS.streamStt,
+          transcribeAudio: CURSOR_RPC_ENDPOINTS.transcribeAudio,
+          textToSpeech: CURSOR_RPC_ENDPOINTS.textToSpeech,
+        };
+        if (!auth.authenticated) {
+          return sendJson(res, 200, {
+            available: false,
+            live: false,
+            simulated: true,
+            authenticated: false,
+            voiceBackend: curCfg.voiceBackend || 'auto',
+            voiceId: curCfg.voiceId || 'ara',
+            voiceChat: 'UNAUTHENTICATED',
+            reason: 'No Cursor auth token found (Keychain, auth.json, state.vscdb, or CURSOR_API_KEY). Falling back to Browser Speech / Simulated Mic.',
+            endpoints,
+            activeSessions: realtimeVoiceRelay.listPublic(),
+          });
+        }
+        try {
+          const client = new CursorGrpcClient();
+          const rv = await client.getRealtimeVoice();
+          return sendJson(res, 200, {
+            available: rv.enabled,
+            live: true,
+            simulated: false,
+            authenticated: true,
+            voiceBackend: curCfg.voiceBackend || 'auto',
+            voiceId: rv.voiceId || curCfg.voiceId || 'ara',
+            voiceChat: rv.voiceChat,
+            endpoints,
+            activeSessions: realtimeVoiceRelay.listPublic(),
+          });
+        } catch (err) {
+          return sendJson(res, 200, {
+            available: false,
+            live: false,
+            simulated: true,
+            authenticated: true,
+            voiceBackend: curCfg.voiceBackend || 'auto',
+            voiceId: curCfg.voiceId || 'ara',
+            voiceChat: 'UNAVAILABLE',
+            reason: redactSensitive(err.message),
+            endpoints,
+            activeSessions: realtimeVoiceRelay.listPublic(),
+          });
+        }
+      }
+
+      if (pathname === '/api/voice/stream-stt' && method === 'POST') {
+        const body = await readJsonBody(req, 12 * 1024 * 1024);
+        const curCfg = loadConfig();
+        const chunks = Array.isArray(body.chunks)
+          ? body.chunks
+          : body.pcm16Base64
+            ? [body.pcm16Base64]
+            : [];
+        if (!chunks.length) {
+          return sendJson(res, 400, { error: 'Missing PCM16 audio chunks (`chunks` or `pcm16Base64`).' });
+        }
+        try {
+          const client = new CursorGrpcClient();
+          const stt = await client.streamStt({
+            chunks,
+            language: body.language || curCfg.voiceLang || 'en',
+          });
+          return sendJson(res, 200, { live: true, transport: 'cursor-stream-stt', ...stt });
+        } catch (err) {
+          return sendJson(res, err.code === 'UNAUTHENTICATED' ? 401 : 502, {
+            live: false,
+            transport: 'cursor-stream-stt',
+            fallbackRecommended: 'browser',
+            error: redactSensitive(err.message),
+          });
+        }
+      }
+
+      if (pathname === '/api/voice/transcribe' && method === 'POST') {
+        const body = await readJsonBody(req, 12 * 1024 * 1024);
+        const curCfg = loadConfig();
+        if (!body.audioBase64) {
+          return sendJson(res, 400, { error: 'Missing `audioBase64`.' });
+        }
+        try {
+          const client = new CursorGrpcClient();
+          const tr = await client.transcribeAudio({
+            audioBase64: body.audioBase64,
+            mimeType: body.mimeType || 'audio/wav',
+            language: body.language || curCfg.voiceLang || 'en',
+          });
+          return sendJson(res, 200, { live: true, transport: 'cursor-transcribe-audio', ...tr });
+        } catch (err) {
+          return sendJson(res, err.code === 'UNAUTHENTICATED' || err.status === 401 ? 401 : 502, {
+            live: false,
+            transport: 'cursor-transcribe-audio',
+            upgradeRequired: Boolean(err.upgradeRequired),
+            fallbackRecommended: 'stream-stt',
+            error: redactSensitive(err.message),
+          });
+        }
+      }
+
+      if (pathname === '/api/voice/tts' && method === 'POST') {
+        const body = await readJsonBody(req, 1024 * 1024);
+        const curCfg = loadConfig();
+        if (!body.text) {
+          return sendJson(res, 400, { error: 'Missing `text`.' });
+        }
+        try {
+          const client = new CursorGrpcClient();
+          const tts = await client.textToSpeech({
+            text: body.text,
+            voiceId: body.voiceId || curCfg.voiceId || 'ara',
+            language: body.language || curCfg.voiceLang || 'en',
+            speed: body.speed ?? curCfg.voiceRate ?? 1.0,
+            withTimestamps: Boolean(body.withTimestamps),
+          });
+          return sendJson(res, 200, {
+            live: true,
+            transport: 'cursor-tts',
+            audioBase64: tts.audio.toString('base64'),
+            mimeType: tts.mimeType,
+            synthesisTimeMs: tts.synthesisTimeMs,
+          });
+        } catch (err) {
+          return sendJson(res, err.code === 'UNAUTHENTICATED' || err.status === 401 ? 401 : 502, {
+            live: false,
+            transport: 'cursor-tts',
+            upgradeRequired: Boolean(err.upgradeRequired),
+            fallbackRecommended: 'browser',
+            error: redactSensitive(err.message),
+          });
+        }
+      }
+
+      if (pathname === '/api/voice/realtime-secret' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const curCfg = loadConfig();
+        try {
+          const client = new CursorGrpcClient();
+          const minted = await client.mintRealtimeVoiceSecret({
+            surface: body.surface || 'desk',
+            language: body.language || curCfg.voiceLang || 'en',
+            agentId: body.agentId || null,
+          });
+          let websocketHost = 'api.x.ai';
+          try { websocketHost = new URL(minted.websocketUrl).host; } catch { /* ignore */ }
+          // Never expose the raw clientSecret to browser code; use /api/voice/realtime/start for the server-side relay.
+          return sendJson(res, 200, {
+            live: true,
+            hasClientSecret: Boolean(minted.clientSecret),
+            model: minted.model,
+            voiceId: minted.voiceId,
+            idleSeconds: minted.idleSeconds,
+            websocketHost,
+            note: 'clientSecret kept strictly server-side; start a live relay session via POST /api/voice/realtime/start.',
+          });
+        } catch (err) {
+          return sendJson(res, err.code === 'UNAUTHENTICATED' ? 401 : 502, {
+            live: false,
+            hasClientSecret: false,
+            fallbackRecommended: 'browser',
+            error: redactSensitive(err.message),
+          });
+        }
+      }
+
+      if (pathname === '/api/voice/realtime/start' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const curCfg = loadConfig();
+        try {
+          const client = new CursorGrpcClient();
+          const session = await realtimeVoiceRelay.createSession({
+            grpcClient: client,
+            language: body.language || curCfg.voiceLang || 'en',
+            voiceId: body.voiceId || curCfg.voiceId || 'ara',
+            speed: body.speed ?? curCfg.voiceRate ?? 1.0,
+            surface: body.surface || 'desk',
+          });
+          return sendJson(res, 201, { live: true, transport: 'cursor-realtime-ws', session });
+        } catch (err) {
+          return sendJson(res, err.code === 'UNAUTHENTICATED' ? 401 : 502, {
+            live: false,
+            transport: 'cursor-realtime-ws',
+            fallbackRecommended: 'browser',
+            error: redactSensitive(err.message),
+          });
+        }
+      }
+
+      const rvMatch = pathname.match(/^\/api\/voice\/realtime\/([^/]+)(?:\/(.*))?$/);
+      if (rvMatch) {
+        const sessionId = decodeURIComponent(rvMatch[1]);
+        const sub = rvMatch[2] || '';
+        const session = realtimeVoiceRelay.get(sessionId);
+        if (sub === 'events' && method === 'GET') {
+          if (!session) return sendJson(res, 404, { error: 'Realtime voice session not found' });
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache, no-transform',
+            connection: 'keep-alive',
+            'x-accel-buffering': 'no',
+          });
+          while (session.bufferedEvents.length) {
+            const evt = session.bufferedEvents.shift();
+            sendSse(res, 'voice', evt);
+          }
+          const handler = (evt) => {
+            if (!res.writableEnded) sendSse(res, 'voice', evt);
+            if (evt.type === 'session_closed' && !res.writableEnded) res.end();
+          };
+          session.emitter.on('event', handler);
+          req.on('close', () => {
+            session.emitter.off('event', handler);
+          });
+          return;
+        }
+        if (sub === 'audio' && method === 'POST') {
+          const body = await readJsonBody(req, 4 * 1024 * 1024);
+          const ok = realtimeVoiceRelay.sendAudioChunk(sessionId, body.pcm16Base64 || body.audio || '');
+          return ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 409, { error: 'Realtime session not open' });
+        }
+        if (sub === 'text' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const ok = realtimeVoiceRelay.sendTextTurn(sessionId, body.text || '');
+          return ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 409, { error: 'Realtime session not open' });
+        }
+        if (sub === 'tool-output' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const ok = realtimeVoiceRelay.sendToolOutput(sessionId, body.callId, body.output);
+          return ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 409, { error: 'Realtime session not open' });
+        }
+        if (sub === 'interrupt' && method === 'POST') {
+          const ok = realtimeVoiceRelay.interrupt(sessionId);
+          return ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 409, { error: 'Realtime session not open' });
+        }
+        if (!sub && method === 'DELETE') {
+          return sendJson(res, 200, { ok: realtimeVoiceRelay.closeSession(sessionId) });
         }
       }
 
@@ -825,6 +1074,7 @@ export async function createHubServer(options = {}) {
     bootstrapToken: security.bootstrapToken,
     url: `http://127.0.0.1:${actualPort}/#t=${security.bootstrapToken}`,
     close: async () => {
+      realtimeVoiceRelay.closeAll();
       for (const ctrl of activeRuns.values()) ctrl.abort();
       activeRuns.clear();
       await new Promise((r) => server.close(r));

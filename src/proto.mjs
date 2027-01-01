@@ -206,6 +206,11 @@ export function encodeField(fieldNumber, wireType, value) {
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'utf8');
     return Buffer.concat([tag, encodeVarint(bytes.length), bytes]);
   }
+  if (wireType === 5) {
+    const f = Buffer.alloc(4);
+    f.writeFloatLE(Number(value), 0);
+    return Buffer.concat([tag, f]);
+  }
   throw new Error(`Unsupported wire type: ${wireType}`);
 }
 
@@ -332,3 +337,114 @@ export function extractChatTextFromProto(payload) {
   }
   return texts.join('');
 }
+
+// ---------- Cursor Voice RPC codecs (`aiserver.v1.AiService`) ----------
+
+/**
+ * Normalize locale strings like "en-US" or "vi-VN" to Cursor's short language code ("en", "vi").
+ */
+export function normalizeVoiceLanguage(lang = 'en') {
+  const clean = String(lang || 'en').trim().toLowerCase();
+  if (!clean) return 'en';
+  return clean.split(/[-_]/)[0] || 'en';
+}
+
+/**
+ * Build Connect-JSON 5-byte enveloped frames for `AiService/StreamStt`:
+ *   1. `{"config":{"language":"en"}}` (flags=0x00)
+ *   2. `{"audio":{"pcm16":"<base64>"}}` x N (flags=0x00)
+ *   3. `{"control":{"type":"TYPE_STOP"}}` (flags=0x00)
+ *   4. `{}` end-stream frame (flags=0x02)
+ */
+export function encodeStreamSttFrames(pcm16Base64Chunks = [], language = 'en') {
+  const lang = normalizeVoiceLanguage(language);
+  const frames = [
+    encodeConnectEnvelope(Buffer.from(JSON.stringify({ config: { language: lang } }), 'utf8'), 0x00),
+  ];
+  for (const chunk of pcm16Base64Chunks || []) {
+    if (!chunk) continue;
+    frames.push(
+      encodeConnectEnvelope(Buffer.from(JSON.stringify({ audio: { pcm16: String(chunk) } }), 'utf8'), 0x00)
+    );
+  }
+  frames.push(
+    encodeConnectEnvelope(Buffer.from(JSON.stringify({ control: { type: 'TYPE_STOP' } }), 'utf8'), 0x00)
+  );
+  frames.push(encodeConnectEnvelope(Buffer.from('{}', 'utf8'), 0x02));
+  return frames;
+}
+
+/**
+ * Encode `aiserver.v1.TranscribeAudioRequest`:
+ *   bytes audio = 1; string mime_type = 2; optional string language = 3;
+ */
+export function encodeTranscribeAudioRequest(audioBuf, mimeType = 'audio/wav', language = null) {
+  const bytes = Buffer.isBuffer(audioBuf) ? audioBuf : Buffer.from(audioBuf || []);
+  const parts = [
+    encodeField(1, 2, bytes),
+    encodeField(2, 2, String(mimeType || 'audio/wav')),
+  ];
+  if (language) {
+    parts.push(encodeField(3, 2, normalizeVoiceLanguage(language)));
+  }
+  return Buffer.concat(parts);
+}
+
+/**
+ * Decode `aiserver.v1.TranscribeAudioResponse`:
+ *   string text = 1; int64 transcription_time_ms = 2;
+ */
+export function decodeTranscribeAudioResponse(payload) {
+  const fields = decodeWireFields(Buffer.isBuffer(payload) ? payload : Buffer.from(payload || []));
+  let text = '';
+  let transcriptionTimeMs = 0;
+  for (const f of fields) {
+    if (f.fieldNumber === 1 && f.wireType === 2 && f.bytes) {
+      text = f.bytes.toString('utf8');
+    } else if (f.fieldNumber === 2 && f.wireType === 0) {
+      transcriptionTimeMs = f.value;
+    }
+  }
+  return { text, transcriptionTimeMs };
+}
+
+/**
+ * Encode `aiserver.v1.TextToSpeechRequest`:
+ *   string text = 1; optional string voice_id = 2; optional string language = 3;
+ *   optional float speed = 4; optional bool with_timestamps = 5;
+ */
+export function encodeTextToSpeechRequest(text, opts = {}) {
+  const parts = [encodeField(1, 2, String(text || ''))];
+  if (opts.voiceId) parts.push(encodeField(2, 2, String(opts.voiceId)));
+  if (opts.language) parts.push(encodeField(3, 2, normalizeVoiceLanguage(opts.language)));
+  if (opts.speed != null && Number.isFinite(Number(opts.speed))) {
+    parts.push(encodeField(4, 5, Number(opts.speed)));
+  }
+  if (opts.withTimestamps != null) {
+    parts.push(encodeField(5, 0, opts.withTimestamps ? 1 : 0));
+  }
+  return Buffer.concat(parts);
+}
+
+/**
+ * Decode `aiserver.v1.TextToSpeechResponse`:
+ *   bytes audio = 1; string mime_type = 2; int64 synthesis_time_ms = 3;
+ *   repeated int32 char_start_ms = 4; repeated int32 char_end_ms = 5;
+ */
+export function decodeTextToSpeechResponse(payload) {
+  const fields = decodeWireFields(Buffer.isBuffer(payload) ? payload : Buffer.from(payload || []));
+  let audio = Buffer.alloc(0);
+  let mimeType = 'audio/mpeg';
+  let synthesisTimeMs = 0;
+  for (const f of fields) {
+    if (f.fieldNumber === 1 && f.wireType === 2 && f.bytes) {
+      audio = Buffer.from(f.bytes);
+    } else if (f.fieldNumber === 2 && f.wireType === 2 && f.bytes) {
+      mimeType = f.bytes.toString('utf8');
+    } else if (f.fieldNumber === 3 && f.wireType === 0) {
+      synthesisTimeMs = f.value;
+    }
+  }
+  return { audio, mimeType, synthesisTimeMs };
+}
+

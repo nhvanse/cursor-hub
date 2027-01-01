@@ -4,8 +4,14 @@ import { refreshOAuthToken, resolveAuthCredentials } from './auth.mjs';
 import {
   ConnectStreamDecoder,
   buildCursorHeaders,
+  decodeTextToSpeechResponse,
+  decodeTranscribeAudioResponse,
+  encodeStreamSttFrames,
+  encodeTextToSpeechRequest,
+  encodeTranscribeAudioRequest,
   encodeUnifiedChatRequest,
   extractChatTextFromProto,
+  normalizeVoiceLanguage,
 } from './proto.mjs';
 import { logger } from './logger.mjs';
 
@@ -16,6 +22,11 @@ export const CURSOR_RPC_ENDPOINTS = {
   getEmail: '/aiserver.v1.AuthService/GetEmail',
   availableModels: '/aiserver.v1.AiService/AvailableModels',
   streamUnifiedChat: '/aiserver.v1.ChatService/StreamUnifiedChatWithTools',
+  getRealtimeVoice: '/aiserver.v1.AiService/GetRealtimeVoice',
+  mintRealtimeVoiceSecret: '/aiserver.v1.AiService/MintRealtimeVoiceSecret',
+  streamStt: '/aiserver.v1.AiService/StreamStt',
+  transcribeAudio: '/aiserver.v1.AiService/TranscribeAudio',
+  textToSpeech: '/aiserver.v1.AiService/TextToSpeech',
 };
 
 /**
@@ -346,5 +357,251 @@ export class CursorGrpcClient {
       req.write(body);
       req.end();
     });
+  }
+
+  /**
+   * Perform a unary Connect-Proto (`application/proto`) RPC call and return raw response bytes.
+   * Handles 401 refresh and flags Pro-gated "Upgrade to Pro." errors explicitly.
+   */
+  async unaryProto(rpcPath, requestBuf, retried = false) {
+    const auth = await this._getAuth();
+    if (!auth.accessToken) {
+      const err = new Error('No Cursor auth token available (Keychain, auth.json, state.vscdb, or CURSOR_API_KEY)');
+      err.code = 'UNAUTHENTICATED';
+      throw err;
+    }
+    const headers = buildCursorHeaders(auth.accessToken, {
+      host: this._host(),
+      machineId: auth.machineId,
+      clientVersion: this.clientVersion,
+      ghostMode: this.ghostMode,
+      contentType: 'application/proto',
+    });
+    const url = `${this.baseUrl}${rpcPath}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: requestBuf,
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.status === 401 && !retried && auth.refreshToken) {
+      try {
+        const refreshed = await refreshOAuthToken(auth.refreshToken, { apiBaseUrl: this.baseUrl });
+        if (refreshed.accessToken) {
+          this.cachedToken = refreshed.accessToken;
+          this.cachedRefresh = refreshed.refreshToken;
+          return this.unaryProto(rpcPath, requestBuf, true);
+        }
+      } catch (refreshErr) {
+        logger.warn('grpc', '401 auto-refresh failed on proto RPC', { error: refreshErr.message });
+      }
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      const upgradeRequired = res.status === 401 && /upgrade to pro/i.test(errText);
+      const err = new Error(
+        `Connect-Proto ${rpcPath} failed (HTTP ${res.status}): ${redactSensitive(errText.slice(0, 240))}`
+      );
+      err.status = res.status;
+      err.upgradeRequired = upgradeRequired;
+      throw err;
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, buffer: buf, rpcPath };
+  }
+
+  /**
+   * Check whether Cursor Realtime Voice is enabled and which default voiceId is configured.
+   */
+  async getRealtimeVoice() {
+    const res = await this.unaryJson(CURSOR_RPC_ENDPOINTS.getRealtimeVoice, {});
+    return {
+      source: 'live-grpc',
+      endpoint: `${this.baseUrl}${CURSOR_RPC_ENDPOINTS.getRealtimeVoice}`,
+      voiceId: res.data?.voiceId || 'ara',
+      voiceChat: res.data?.voiceChat || 'VOICE_CHAT_STATE_UNKNOWN',
+      enabled: res.data?.voiceChat === 'VOICE_CHAT_STATE_ON',
+      data: res.data,
+    };
+  }
+
+  /**
+   * Mint a short-lived xAI Realtime Voice secret via `AiService/MintRealtimeVoiceSecret`.
+   * NOTE: Callers must NEVER log or leak `clientSecret` to browser clients.
+   */
+  async mintRealtimeVoiceSecret({ surface = 'desk', language = 'en', agentId = null } = {}) {
+    const payload = {
+      surface,
+      language: normalizeVoiceLanguage(language),
+    };
+    if (agentId) payload.agentId = agentId;
+    const res = await this.unaryJson(CURSOR_RPC_ENDPOINTS.mintRealtimeVoiceSecret, payload);
+    const d = res.data || {};
+    return {
+      source: 'live-grpc',
+      endpoint: `${this.baseUrl}${CURSOR_RPC_ENDPOINTS.mintRealtimeVoiceSecret}`,
+      clientSecret: d.clientSecret || d.client_secret || '',
+      model: d.model || 'grok-voice-3.0',
+      websocketUrl: d.websocketUrl || d.websocket_url || 'wss://api.x.ai/v1/realtime?strip_transcript_speech_tags=true',
+      voiceId: d.voiceId || d.voice_id || 'ara',
+      idleSeconds: Number(d.idleSeconds || d.idle_seconds || 600),
+    };
+  }
+
+  /**
+   * Primary Cursor voice dictation path: BiDi HTTP/2 Connect-JSON `AiService/StreamStt`.
+   * Sends 5-byte enveloped frames: config -> audio.pcm16 chunks -> TYPE_STOP -> end-stream (0x02 {}).
+   */
+  async streamStt({ chunks = [], language = 'en', signal } = {}, onEvent = () => {}) {
+    const auth = await this._getAuth();
+    if (!auth.accessToken) {
+      const err = new Error('No Cursor auth token available for AiService/StreamStt');
+      err.code = 'UNAUTHENTICATED';
+      throw err;
+    }
+    const framesToSend = encodeStreamSttFrames(chunks, language);
+    const headers = buildCursorHeaders(auth.accessToken, {
+      host: this._host(),
+      machineId: auth.machineId,
+      clientVersion: this.clientVersion,
+      ghostMode: this.ghostMode,
+      contentType: 'application/connect+json',
+    });
+    headers[':method'] = 'POST';
+    headers[':path'] = CURSOR_RPC_ENDPOINTS.streamStt;
+
+    return new Promise((resolve, reject) => {
+      const client = http2.connect(this.baseUrl);
+      const decoder = new ConnectStreamDecoder();
+      const events = [];
+      let statusCode = 0;
+      let latestText = '';
+      let finalText = '';
+
+      const finishReject = (err) => {
+        try { client.close(); } catch { /* ignore */ }
+        reject(err);
+      };
+
+      client.on('error', finishReject);
+
+      const req = client.request(headers);
+      if (signal) {
+        signal.addEventListener('abort', () => {
+          try { req.close(http2.constants.NGHTTP2_CANCEL); } catch { /* ignore */ }
+          try { client.close(); } catch { /* ignore */ }
+          resolve({ source: 'live-grpc', text: finalText || latestText, events, aborted: true, status: statusCode });
+        });
+      }
+
+      req.on('response', (resHeaders) => {
+        statusCode = Number(resHeaders[':status'] || 0);
+        if (statusCode !== 200) {
+          let errBuf = '';
+          req.on('data', (c) => { errBuf += c.toString('utf8'); });
+          req.on('end', () => {
+            const err = new Error(`StreamStt failed (HTTP ${statusCode}): ${redactSensitive(errBuf.slice(0, 240))}`);
+            err.status = statusCode;
+            finishReject(err);
+          });
+        }
+      });
+
+      req.on('data', (chunk) => {
+        if (statusCode !== 200) return;
+        const frames = decoder.feed(chunk);
+        for (const frame of frames) {
+          let parsed = frame.json;
+          if (!parsed && frame.payload?.length) {
+            try {
+              parsed = JSON.parse(frame.payload.toString('utf8'));
+            } catch {
+              parsed = null;
+            }
+          }
+          if (!parsed) continue;
+          if (parsed.error) {
+            const msg = parsed.error.message || JSON.stringify(parsed.error);
+            const err = new Error(`StreamStt error: ${redactSensitive(msg)}`);
+            err.code = parsed.error.code;
+            events.push({ type: 'error', error: redactSensitive(msg) });
+            onEvent({ type: 'error', error: redactSensitive(msg) });
+            finishReject(err);
+            return;
+          }
+          if (typeof parsed.text === 'string') {
+            latestText = parsed.text;
+            if (parsed.isFinal || parsed.kind === 'KIND_FINAL') {
+              finalText = finalText ? `${finalText} ${parsed.text}`.trim() : parsed.text;
+            }
+            const evt = {
+              type: parsed.isFinal || parsed.kind === 'KIND_FINAL' ? 'final' : 'partial',
+              text: parsed.text,
+              isFinal: Boolean(parsed.isFinal || parsed.kind === 'KIND_FINAL'),
+              kind: parsed.kind || null,
+            };
+            events.push(evt);
+            onEvent(evt);
+          }
+        }
+      });
+
+      req.on('end', () => {
+        try { client.close(); } catch { /* ignore */ }
+        resolve({
+          source: 'live-grpc',
+          endpoint: `${this.baseUrl}${CURSOR_RPC_ENDPOINTS.streamStt}`,
+          text: (finalText || latestText).trim(),
+          events,
+          status: statusCode,
+        });
+      });
+
+      req.on('error', finishReject);
+
+      for (const f of framesToSend) {
+        req.write(f);
+      }
+      req.end();
+    });
+  }
+
+  /**
+   * Optional unary dictation RPC `AiService/TranscribeAudio` (may return 401 "Upgrade to Pro.").
+   */
+  async transcribeAudio({ audioBase64, mimeType = 'audio/wav', language = 'en' } = {}) {
+    const audioBuf = Buffer.from(String(audioBase64 || ''), 'base64');
+    if (!audioBuf.length) {
+      throw new Error('Empty audio payload for TranscribeAudio');
+    }
+    const reqBuf = encodeTranscribeAudioRequest(audioBuf, mimeType, language);
+    const res = await this.unaryProto(CURSOR_RPC_ENDPOINTS.transcribeAudio, reqBuf);
+    const decoded = decodeTranscribeAudioResponse(res.buffer);
+    return {
+      source: 'live-grpc',
+      endpoint: `${this.baseUrl}${CURSOR_RPC_ENDPOINTS.transcribeAudio}`,
+      text: decoded.text,
+      transcriptionTimeMs: decoded.transcriptionTimeMs,
+    };
+  }
+
+  /**
+   * Optional unary TTS RPC `AiService/TextToSpeech` (may return 401 "Upgrade to Pro.").
+   */
+  async textToSpeech({ text, voiceId = 'ara', language = 'en', speed = 1.0, withTimestamps = false } = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) {
+      throw new Error('Empty text for TextToSpeech');
+    }
+    const reqBuf = encodeTextToSpeechRequest(clean, { voiceId, language, speed, withTimestamps });
+    const res = await this.unaryProto(CURSOR_RPC_ENDPOINTS.textToSpeech, reqBuf);
+    const decoded = decodeTextToSpeechResponse(res.buffer);
+    return {
+      source: 'live-grpc',
+      endpoint: `${this.baseUrl}${CURSOR_RPC_ENDPOINTS.textToSpeech}`,
+      audio: decoded.audio,
+      mimeType: decoded.mimeType || 'audio/mpeg',
+      synthesisTimeMs: decoded.synthesisTimeMs,
+    };
   }
 }
