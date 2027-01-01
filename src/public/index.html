@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cursor Hub (Grok Build) — Browser Workspace</title>
+  <meta name="description" content="Local loopback visual workspace (--hub) for Cursor and Grok Build CLI with macOS Keychain auth, Connect-RPC/gRPC inspector, diff review, files, terminal, artifacts, and hub daemon management." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Sidebar Rail -->
+    <aside id="left-sidebar" class="left-sidebar" aria-label="Workspaces and Conversations">
+      <div class="sidebar-header">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2L21 7.2V16.8L12 22L3 16.8V7.2L12 2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+              <path d="M12 22V12M21 7.2L12 12M3 7.2L12 12" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" opacity="0.6"/>
+              <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+            </svg>
+          </span>
+          <div class="brand-text">
+            <span class="brand-title">Cursor Hub</span>
+            <span class="brand-sub">Grok Build · --hub</span>
+          </div>
+        </div>
+        <button id="btn-collapse-sidebar" class="icon-btn" title="Toggle sidebar" aria-label="Toggle sidebar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="btn-new-thread" class="btn-primary full-width">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>New conversation</span>
+        </button>
+        <button id="btn-open-palette" class="search-trigger" title="Search and command palette (Ctrl+K)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+          <span>Search & commands…</span>
+          <kbd>Ctrl+K</kbd>
+        </button>
+      </div>
+
+      <div class="sidebar-filters" role="tablist" aria-label="Filter conversations">
+        <button class="filter-chip active" data-filter="all">All</button>
+        <button class="filter-chip" data-filter="active">Active</button>
+        <button class="filter-chip" data-filter="needs-you">Needs you</button>
+      </div>
+
+      <div id="threads-list" class="threads-scroll"></div>
+
+      <nav class="sidebar-nav" aria-label="Workspace Tools">
+        <button class="nav-item" data-open-tab="workflows">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="6" height="6" rx="1"/><rect x="15" y="4" width="6" height="6" rx="1"/><rect x="9" y="14" width="6" height="6" rx="1"/><path d="M9 7h6M12 10v4"/></svg>
+          <span>Workflows &amp; Tasks</span>
+        </button>
+        <button class="nav-item" data-open-tab="plugins">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3 3-3 3-3-3 3-3zM2 12l3-3 3 3-3 3-3-3zM16 12l3-3 3 3-3 3-3-3zM12 16l3 3-3 3-3-3 3-3z"/></svg>
+          <span>Plugins &amp; MCP</span>
+        </button>
+        <button class="nav-item" data-open-tab="hub">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>Hub Manager</span>
+          <span id="sidebar-stray-badge" class="badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-open-tab="grpc">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+          <span>gRPC &amp; Auth</span>
+        </button>
+        <button class="nav-item" data-open-tab="compare">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/></svg>
+          <span>vs. AGY Hub</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="btn-auth-footer" class="auth-status-btn" title="Authentication &amp; Keychain settings">
+          <span id="auth-dot" class="status-dot warn"></span>
+          <span class="auth-meta">
+            <span id="auth-label" class="auth-primary">Checking auth…</span>
+            <span id="auth-sub" class="auth-secondary">macOS Keychain / CLI</span>
+          </span>
+        </button>
+        <button id="btn-open-settings" class="icon-btn" title="Settings" aria-label="Settings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Center Area (Header + Chat Stream + Optional Split Pane + Composer) -->
+    <main class="main-stage">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-expand-sidebar" class="icon-btn hidden" title="Show sidebar" aria-label="Show sidebar">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+          </button>
+          <div class="breadcrumb">
+            <span id="crumb-workspace" class="crumb-ws">workspace</span>
+            <span class="crumb-sep">/</span>
+            <h1 id="crumb-title" class="crumb-title">Welcome to Cursor Hub</h1>
+          </div>
+          <span id="branch-pill" class="meta-pill hidden">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            <span id="branch-name">main</span>
+          </span>
+          <span id="backend-pill" class="mode-badge sim" title="Active execution backend">SIMULATED</span>
+        </div>
+
+        <div class="topbar-right">
+          <button id="btn-split-pane" class="icon-btn" title="Split conversation right (Ctrl+D)" aria-label="Split pane">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          </button>
+          <button id="btn-toggle-theme" class="icon-btn" title="Toggle Dark / Light theme" aria-label="Toggle theme">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+          <button id="btn-toggle-overview" class="icon-btn active" title="Toggle Overview panel (Ctrl+Alt+O)" aria-label="Toggle Overview panel">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="17.5" y1="9" x2="19" y2="9"/><line x1="17.5" y1="13" x2="19" y2="13"/></svg>
+          </button>
+          <button id="btn-toggle-sidepanel" class="icon-btn" title="Toggle Side Panel (Ctrl+Shift+B)" aria-label="Toggle Side Panel">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="14" y1="4" x2="14" y2="20"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="stage-body">
+        <!-- Primary + Optional Secondary Split Conversation Canvas -->
+        <div id="chat-panes-wrap" class="chat-panes-wrap">
+          <section id="primary-chat-pane" class="chat-pane">
+            <div id="messages-scroll" class="messages-scroll">
+              <div id="messages-container" class="messages-container"></div>
+            </div>
+
+            <!-- Bottom Docked Composer -->
+            <div class="composer-wrap">
+              <div id="pending-chips" class="pending-chips hidden"></div>
+              <div id="autocomplete-menu" class="autocomplete-menu hidden" role="listbox"></div>
+
+              <div class="composer-box">
+                <textarea id="composer-input" rows="2" placeholder="Ask Cursor / Grok Build anything… (type / for commands, @ for files)" aria-label="Message composer"></textarea>
+                <div class="composer-toolbar">
+                  <div class="composer-controls">
+                    <select id="sel-model" class="mini-select" title="Model picker" aria-label="Model"></select>
+                    <select id="sel-effort" class="mini-select" title="Reasoning effort (Grok Build 2.0)" aria-label="Effort">
+                      <option value="low">Low</option>
+                      <option value="medium">Med</option>
+                      <option value="high" selected>High</option>
+                    </select>
+                    <select id="sel-mode" class="mini-select" title="Execution mode" aria-label="Mode">
+                      <option value="agent">Agent</option>
+                      <option value="plan">Plan</option>
+                      <option value="ask">Ask</option>
+                    </select>
+                    <select id="sel-permission" class="mini-select" title="Permission policy" aria-label="Permissions">
+                      <option value="ask">Ask</option>
+                      <option value="auto-review" selected>Smart Auto</option>
+                      <option value="force">Force</option>
+                    </select>
+                    <select id="sel-backend" class="mini-select" title="Transport backend" aria-label="Backend">
+                      <option value="auto">Auto</option>
+                      <option value="cli">CLI</option>
+                      <option value="acp">ACP</option>
+                      <option value="grpc">gRPC</option>
+                      <option value="sdk">SDK Bridge</option>
+                      <option value="sim">Sim</option>
+                    </select>
+                  </div>
+
+                  <div class="composer-send-group">
+                    <button id="btn-quota-pill" class="quota-pill" title="View Cursor plan usage &amp; limits">
+                      <span class="quota-ring" id="quota-ring-dot"></span>
+                      <span id="quota-pill-text">Usage</span>
+                    </button>
+                    <button id="btn-cloud-send" class="icon-btn-sm" title="Send to cloud agent (&amp;)" aria-label="Cloud send">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+                    </button>
+                    <button id="btn-stop" class="btn-stop hidden" title="Stop generation">Stop</button>
+                    <button id="btn-send" class="btn-send" title="Send message (Enter)" aria-label="Send message">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="composer-hint">
+                <span><kbd>Enter</kbd> send · <kbd>Shift+Enter</kbd> newline · <kbd>/</kbd> slash commands · <kbd>@</kbd> mention files · <kbd>Ctrl+Shift+B</kbd> side panel</span>
+                <span id="composer-port-label">127.0.0.1:4400</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Optional Split Pane (Ctrl+D) -->
+          <section id="split-chat-pane" class="chat-pane split-pane hidden">
+            <div class="split-header">
+              <select id="split-thread-select" class="mini-select"></select>
+              <button id="btn-close-split" class="icon-btn-sm" title="Close split pane">×</button>
+            </div>
+            <div id="split-messages" class="messages-scroll split-messages"></div>
+          </section>
+        </div>
+
+        <!-- Overview Panel (agy --hub right rail) -->
+        <aside id="overview-panel" class="overview-panel" aria-label="Conversation Overview">
+          <div class="overview-header">
+            <span class="overview-title">Overview</span>
+            <div class="relative">
+              <button id="btn-customize-overview" class="icon-btn-sm" title="Customize sections" aria-label="Customize sections">⋮</button>
+              <div id="overview-customize-menu" class="popover-menu hidden"></div>
+            </div>
+          </div>
+
+          <div class="overview-launchers">
+            <button class="ov-row" data-open-tab="review">
+              <span class="ov-row-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+                <span>Review</span>
+              </span>
+              <span id="ov-git-delta" class="delta-pair"><span class="add">+0</span> <span class="del">-0</span></span>
+            </button>
+            <button class="ov-row" data-open-tab="files">
+              <span class="ov-row-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span>Files</span>
+              </span>
+              <span class="ov-row-meta" id="ov-files-meta">Browse</span>
+            </button>
+            <button class="ov-row" data-open-tab="terminal">
+              <span class="ov-row-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                <span>Terminal</span>
+              </span>
+              <span class="ov-row-meta">Shell</span>
+            </button>
+            <button class="ov-row" data-open-tab="plugins">
+              <span class="ov-row-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="9" y1="9" x2="15" y2="9"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+                <span>Plugins</span>
+              </span>
+              <span class="ov-row-meta" id="ov-plugins-meta">MCP</span>
+            </button>
+            <button class="ov-row" data-open-tab="grpc">
+              <span class="ov-row-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span>gRPC &amp; Auth</span>
+              </span>
+              <span class="ov-row-meta" id="ov-auth-meta">Keychain</span>
+            </button>
+            <button class="ov-row" data-open-tab="hub">
+              <span class="ov-row-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/></svg>
+                <span>Hub Daemon</span>
+              </span>
+              <span class="ov-row-meta" id="ov-hub-meta">Healthy</span>
+            </button>
+          </div>
+
+          <div id="overview-sections" class="overview-sections"></div>
+        </aside>
+
+        <!-- Resizer -->
+        <div id="sidepanel-resizer" class="panel-resizer hidden" role="separator" aria-orientation="vertical"></div>
+
+        <!-- Tabbed Side Panel -->
+        <aside id="side-panel" class="side-panel hidden" aria-label="Inspector Side Panel">
+          <div class="tabbar">
+            <div id="tabbar-tabs" class="tabbar-tabs"></div>
+            <div class="tabbar-actions">
+              <button id="btn-new-tab" class="icon-btn-sm" title="New tab (Ctrl+T)">+</button>
+              <button id="btn-maximize-panel" class="icon-btn-sm" title="Maximize / restore (Ctrl+Shift+M)">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+              <button id="btn-close-panel" class="icon-btn-sm" title="Hide side panel (Ctrl+Shift+B)">×</button>
+            </div>
+          </div>
+          <div id="side-panel-content" class="side-panel-content"></div>
+
+          <!-- Floating mini-composer when maximized -->
+          <div id="maximized-mini-composer" class="mini-composer hidden">
+            <input id="mini-composer-input" type="text" placeholder="Send follow-up prompt while maximized…" />
+            <button id="mini-composer-send" class="btn-primary btn-xs">Send</button>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Auth Bootstrap Gate (shown only if #t= token missing or invalid) -->
+  <div id="auth-gate" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2>Local Hub Authentication</h2>
+      <p class="muted">Cursor Hub requires the loopback bootstrap token printed when you started <code>cursor-hub --hub</code>.</p>
+      <label class="field-label" for="auth-gate-token">Bootstrap Token</label>
+      <input id="auth-gate-token" class="text-input" type="password" placeholder="Paste token from #t=<token> URL" />
+      <div id="auth-gate-error" class="inline-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-auth-gate-submit" class="btn-primary">Authenticate Tab</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command Palette (Ctrl+K) -->
+  <div id="palette-modal" class="modal-backdrop hidden">
+    <div class="palette-card">
+      <input id="palette-input" class="palette-input" type="text" placeholder="Type a command, file name, conversation, or tab…" autocomplete="off" />
+      <div id="palette-results" class="palette-results"></div>
+    </div>
+  </div>
+
+  <!-- Commit Modal -->
+  <div id="commit-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 id="commit-modal-title">Commit changes</h2>
+      <p id="commit-modal-meta" class="muted"></p>
+      <label class="field-label" for="commit-msg-input">Commit message</label>
+      <textarea id="commit-msg-input" class="text-input" rows="3" placeholder="Leave blank to auto-generate…"></textarea>
+      <label class="checkbox-row"><input id="commit-include-unstaged" type="checkbox" checked /> Include unstaged changes</label>
+      <label class="checkbox-row"><input id="commit-amend" type="checkbox" /> Amend latest commit</label>
+      <div id="commit-modal-error" class="inline-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-commit-suggest" class="btn-secondary">Suggest</button>
+        <button id="btn-commit-cancel" class="btn-secondary">Cancel</button>
+        <button id="btn-commit-confirm" class="btn-primary">Commit</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2>Settings &amp; Preferences</h2>
+        <button id="btn-close-settings" class="icon-btn-sm">×</button>
+      </div>
+      <div id="settings-body" class="settings-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

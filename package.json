@@ -1,0 +1,21 @@
+{
+  "name": "cursor-hub",
+  "version": "1.0.0",
+  "description": "Local browser visual workspace (--hub) for Cursor / Grok Build CLI with macOS Keychain auth, Connect-RPC/gRPC support, and single-instance hub management — inspired by agy --hub.",
+  "type": "module",
+  "bin": {
+    "cursor-hub": "./bin/cursor-hub.mjs",
+    "grok-hub": "./bin/cursor-hub.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/cursor-hub.mjs --hub",
+    "dev": "node ./bin/cursor-hub.mjs --hub --hub-port 4401",
+    "test": "node --test tests/*.test.mjs",
+    "status": "node ./bin/cursor-hub.mjs status",
+    "doctor": "node ./bin/cursor-hub.mjs doctor"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}
