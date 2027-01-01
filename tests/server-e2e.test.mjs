@@ -132,6 +132,31 @@ test('end-to-end loopback security, #t= bootstrap auth, SSE chat, artifacts, ter
     assert.ok(tExec.includes('HELLO_TERM'));
     await fetch(`${base}/api/terminals/${term.id}`, { method: 'DELETE', headers: hdrs });
 
+    // Review / Files / Customizations / Hub / RPC routes
+    const gDiff = await (await fetch(`${base}/api/git/diff?mode=uncommitted`, { headers: hdrs })).json();
+    assert.equal(gDiff.isRepo, true);
+    const fTree = await (await fetch(`${base}/api/files/tree`, { headers: hdrs })).json();
+    assert.ok(fTree.tree.length > 0);
+    const fRead = await (await fetch(`${base}/api/files/read?path=package.json`, { headers: hdrs })).json();
+    assert.ok(fRead.content.includes('cursor-hub'));
+    const fTraversal = await fetch(`${base}/api/files/read?path=../../etc/passwd`, { headers: hdrs });
+    assert.equal(fTraversal.status, 403);
+    assert.notEqual(hub.port, 4400);
+    const cust = await (await fetch(`${base}/api/customizations`, { headers: hdrs })).json();
+    assert.ok(Array.isArray(cust.rules) && Array.isArray(cust.workflows));
+    const procs = await (await fetch(`${base}/api/hub/processes`, { headers: hdrs })).json();
+    assert.equal(procs.managedPid, process.pid);
+    const logs = await (await fetch(`${base}/api/hub/logs?lines=20`, { headers: hdrs })).json();
+    assert.ok(Array.isArray(logs.lines));
+    const schAdd = await (await fetch(`${base}/api/hub/schedules`, { method: 'POST', headers: hdrs, body: JSON.stringify({ name: 'Daily check', cron: '0 9 * * 1-5' }) })).json();
+    assert.ok(schAdd.id);
+    const schList = await (await fetch(`${base}/api/hub/schedules`, { headers: hdrs })).json();
+    assert.equal(schList.schedules.length, 1);
+    await fetch(`${base}/api/hub/schedules/${schAdd.id}`, { method: 'DELETE', headers: hdrs });
+    const rpcCall = await (await fetch(`${base}/api/rpc/call`, { method: 'POST', headers: hdrs, body: JSON.stringify({ endpoint: 'getCurrentPeriodUsage', payload: {} }) })).json();
+    assert.equal(rpcCall.live, false);
+    assert.ok(rpcCall.simulatedHint);
+
     // CLI subcommands smoke
     const cliStatus = execFileSync('node', ['./bin/cursor-hub.mjs', 'status', '--json'], { encoding: 'utf8' });
     const parsedCli = JSON.parse(cliStatus);

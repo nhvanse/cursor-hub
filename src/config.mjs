@@ -56,8 +56,9 @@ export function safeReadJson(filePath, fallback = null) {
   }
 }
 
-export function validatePort(port) {
+export function validatePort(port, { allowEphemeral = false } = {}) {
   const n = Number(port);
+  if (allowEphemeral && n === 0) return 0;
   if (!Number.isInteger(n) || n < 1024 || n > 65535) {
     return DEFAULT_HUB_PORT;
   }

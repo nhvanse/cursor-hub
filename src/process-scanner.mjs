@@ -32,11 +32,15 @@ export async function scanHubProcesses(managedPid = process.pid) {
     const elapsed = m[3];
     const cmd = m[4];
 
-    const isHub = /cursor-hub(\.mjs)?|grok-hub(\.mjs)?/.test(cmd);
-    const isCursorCli = /(^|\/)(cursor-agent|grok)(\s|$)/.test(cmd) && !cmd.includes('grep') && !cmd.includes('cursor-hub');
+    // Skip shell wrappers and our own inspector invocation
+    if (/(?:^|\s)(?:sh|bash|zsh)\s+-l?c\s/.test(cmd) || cmd.includes('ps -eo')) continue;
+
+    const isHubBin = /(?:^|\/|\s)(?:cursor-hub|grok-hub)(?:\.mjs)?(?:\s|$)/.test(cmd);
+    const isOneShotSubcmd = /\b(?:status|auth|usage|models|rpc|logs|cleanup-stray|doctor|version|help|--help|-h|--version|-v)\b/.test(cmd);
+    const isHub = isHubBin && !isOneShotSubcmd;
+    const isCursorCli = /(^|\/)(cursor-agent|grok)(\s|$)/.test(cmd) && !cmd.includes('grep') && !isHubBin;
     const isBridge = /cursor-sdk-bridge/.test(cmd);
     if (!isHub && !isCursorCli && !isBridge) continue;
-    if (cmd.includes('ps -eo')) continue;
 
     let kind = 'cursor-cli';
     if (isHub) kind = pid === managedPid ? 'managed-hub' : 'stray-hub';

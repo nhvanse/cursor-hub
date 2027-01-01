@@ -101,7 +101,7 @@ async function resolveActiveBackend(requested, auth) {
 
 export async function createHubServer(options = {}) {
   const cfg = loadConfig();
-  const port = validatePort(options.port ?? cfg.port);
+  const port = validatePort(options.port ?? cfg.port, { allowEphemeral: true });
   const startedAt = Date.now();
   const security = new HubSecurity(port, {
     bootstrapToken: options.bootstrapToken,
@@ -173,7 +173,7 @@ export async function createHubServer(options = {}) {
       name: APP_NAME,
       version: APP_VERSION,
       pid: process.pid,
-      port,
+      port: security.port,
       uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
       platform: process.platform,
       arch: process.arch,
@@ -195,7 +195,7 @@ export async function createHubServer(options = {}) {
       processes,
       strayCount: processes.filter((p) => p.isStray).length,
       staleCount: processes.filter((p) => p.staleBinary).length,
-      sshForwardCommand: `ssh -L ${port}:localhost:${port} user@remote-host`,
+      sshForwardCommand: `ssh -L ${security.port}:localhost:${security.port} user@remote-host`,
       config: {
         ...curCfg,
       },
@@ -217,13 +217,13 @@ export async function createHubServer(options = {}) {
   };
 
   const server = http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+    const urlObj = new URL(req.url || '/', `http://127.0.0.1:${security.port}`);
     const pathname = urlObj.pathname;
     const method = req.method || 'GET';
 
     // Public loopback health probe (never exposes secrets)
     if (pathname === '/healthz' && method === 'GET') {
-      return sendJson(res, 200, { ok: true, name: APP_NAME, version: APP_VERSION, pid: process.pid, port });
+      return sendJson(res, 200, { ok: true, name: APP_NAME, version: APP_VERSION, pid: process.pid, port: security.port });
     }
 
     // Strict loopback Host & Origin guard (matches agy --hub)
@@ -801,6 +801,9 @@ export async function createHubServer(options = {}) {
 
       return sendJson(res, 404, { error: `Unknown API route: ${method} ${pathname}` });
     } catch (err) {
+      if (String(err.message || '').includes('Path traversal')) {
+        return sendJson(res, 403, { error: err.message });
+      }
       logger.error('api', `${method} ${pathname} failed`, { error: err.message });
       return sendJson(res, 500, { error: redactSensitive(err.message) });
     }

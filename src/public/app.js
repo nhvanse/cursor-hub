@@ -122,6 +122,13 @@ function applyTheme(pref) {
     theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
   document.documentElement.dataset.theme = theme;
+  const icon = $('theme-icon-svg');
+  if (icon) {
+    icon.innerHTML =
+      theme === 'light'
+        ? '<circle cx="12" cy="12" r="4.5"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.05" y2="7.05"/><line x1="16.95" y1="16.95" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.05" y2="16.95"/><line x1="16.95" y1="7.05" x2="19.07" y2="4.93"/>'
+        : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+  }
 }
 
 // ---------- Data Loading ----------
@@ -473,6 +480,16 @@ async function sendPrompt(overridePrompt = null) {
       }),
     });
 
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      let errMsg = `HTTP ${res.status}`;
+      try { errMsg = JSON.parse(errText)?.error || errMsg; } catch { if (errText) errMsg = errText.slice(0, 180); }
+      if (state.activeThread) {
+        state.activeThread.messages.push({ id: `err-${Date.now()}`, role: 'assistant', isError: true, content: `Request failed: **${errMsg}**` });
+      }
+      throw new Error(errMsg);
+    }
+
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
@@ -515,7 +532,8 @@ async function sendPrompt(overridePrompt = null) {
     const threadsRes = await api('/api/threads').catch(() => ({ threads: state.threads }));
     state.threads = threadsRes.threads;
     renderThreadsList();
-    if (state.activeThreadId) await selectThread(state.activeThreadId, false);
+    if (state.activeThreadId) await selectThread(state.activeThreadId, false).catch(() => renderMessages());
+    else renderMessages();
   }
 }
 
@@ -567,11 +585,21 @@ function openTab(type, opts = {}) {
   if (existing) {
     state.activeTabId = existing.id;
   } else {
-    const tab = { id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, type, title: opts.title || TAB_TITLES[type] || type };
+    let title = opts.title || TAB_TITLES[type] || type;
+    if (type === 'terminal' && !opts.title) {
+      const count = state.tabs.filter((t) => t.type === 'terminal').length + 1;
+      title = `Terminal ${count}`;
+    }
+    const tab = { id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, type, title };
     state.tabs.push(tab);
     state.activeTabId = tab.id;
   }
   if (opts.artifactId) state.artifactView.activeId = opts.artifactId;
+  // Auto-collapse Overview panel on narrower viewports (matching agy --hub behavior)
+  if (window.innerWidth < 1460 || state.splitOpen) {
+    $('overview-panel').classList.add('collapsed');
+    $('btn-toggle-overview').classList.remove('active');
+  }
   $('side-panel').classList.remove('hidden');
   $('sidepanel-resizer').classList.remove('hidden');
   $('btn-toggle-sidepanel').classList.add('active');
@@ -603,7 +631,7 @@ function closeTab(tabId) {
 function renderTabBar() {
   $('tabbar-tabs').innerHTML = state.tabs
     .map(
-      (t) => `<div class="tab-item ${t.id === state.activeTabId ? 'active' : ''}" data-tab-id="${t.id}">
+      (t) => `<div class="tab-item ${t.id === state.activeTabId ? 'active' : ''}" data-tab-id="${t.id}" title="${escapeHtml(t.title)}">
         <span>${escapeHtml(t.title)}</span>
         <span class="tab-close" data-close-tab="${t.id}">×</span>
       </div>`
@@ -616,16 +644,25 @@ async function renderActiveTab() {
   const body = $('side-panel-content');
   if (!tab) { body.innerHTML = ''; return; }
 
-  if (tab.type === 'newtab') return renderNewTabPage(body);
-  if (tab.type === 'review') return renderReviewTab(body);
-  if (tab.type === 'files') return renderFilesTab(body);
-  if (tab.type === 'terminal') return renderTerminalTab(body);
-  if (tab.type === 'artifacts') return renderArtifactsTab(body);
-  if (tab.type === 'workflows') return renderWorkflowsTab(body);
-  if (tab.type === 'plugins') return renderPluginsTab(body);
-  if (tab.type === 'hub') return renderHubTab(body);
-  if (tab.type === 'grpc') return renderGrpcAuthTab(body);
-  if (tab.type === 'compare') return renderCompareTab(body);
+  // Clear previous tab content immediately so failed API calls never show stale DOM
+  body.innerHTML = `<div class="panel-pad"><div class="muted" style="font-size:12px;">Loading ${escapeHtml(tab.title)}…</div></div>`;
+
+  try {
+    if (tab.type === 'newtab') return await renderNewTabPage(body);
+    if (tab.type === 'review') return await renderReviewTab(body);
+    if (tab.type === 'files') return await renderFilesTab(body);
+    if (tab.type === 'terminal') return await renderTerminalTab(body);
+    if (tab.type === 'artifacts') return await renderArtifactsTab(body);
+    if (tab.type === 'workflows') return await renderWorkflowsTab(body);
+    if (tab.type === 'plugins') return await renderPluginsTab(body);
+    if (tab.type === 'hub') return await renderHubTab(body);
+    if (tab.type === 'grpc') return await renderGrpcAuthTab(body);
+    if (tab.type === 'compare') return await renderCompareTab(body);
+  } catch (err) {
+    body.innerHTML = `<div class="panel-pad"><div class="panel-error-card"><strong>Could not load ${escapeHtml(tab.title)}</strong><div style="margin-top:6px;">${escapeHtml(err.message)}</div><button id="btn-retry-tab" class="btn-secondary btn-xs" style="margin-top:10px;">Retry</button></div></div>`;
+    const retry = $('btn-retry-tab');
+    if (retry) retry.onclick = () => renderActiveTab();
+  }
 }
 
 function renderNewTabPage(body) {
@@ -953,8 +990,8 @@ async function renderHubTab(body) {
 
     <div class="card">
       <h3>Process Audit (${status.processes.length})</h3>
-      <table class="data-table"><thead><tr><th>PID</th><th>Kind</th><th>Elapsed</th><th>Command</th></tr></thead>
-      <tbody>${status.processes.map((p) => `<tr><td>${p.pid}</td><td><span class="tag ${p.isStray ? 'err' : p.isManaged ? 'ok' : 'accent'}">${escapeHtml(p.kind)}</span></td><td>${escapeHtml(p.elapsed)}</td><td style="font-family:var(--font-mono);font-size:10.5px;">${escapeHtml(p.command)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No matching processes</td></tr>'}</tbody></table>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>PID</th><th>Kind</th><th>Elapsed</th><th>Command</th></tr></thead>
+      <tbody>${status.processes.map((p) => `<tr><td>${p.pid}</td><td><span class="tag ${p.isStray ? 'err' : p.isManaged ? 'ok' : 'accent'}">${escapeHtml(p.kind)}</span></td><td>${escapeHtml(p.elapsed)}</td><td style="font-family:var(--font-mono);font-size:10.5px;">${escapeHtml(p.command)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No matching processes</td></tr>'}</tbody></table></div>
     </div>
 
     <div class="card">
@@ -1005,8 +1042,8 @@ async function renderGrpcAuthTab(body) {
 
     <div class="card">
       <h3>Auth &amp; macOS Keychain <span class="tag ${auth.authenticated ? 'ok' : 'warn'}">${auth.authenticated ? 'SIGNED IN' : 'UNAUTH'}</span></h3>
-      <table class="data-table"><thead><tr><th>Source</th><th>Status</th><th>Details</th></tr></thead>
-      <tbody>${auth.sources.map((s) => `<tr><td>${escapeHtml(s.label)}</td><td><span class="tag ${s.available ? 'ok' : 'warn'}">${s.available ? 'OK' : 'N/A'}</span></td><td style="font-size:11px;">${escapeHtml(s.masked || s.reason || '')}</td></tr>`).join('')}</tbody></table>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Source</th><th>Status</th><th>Details</th></tr></thead>
+      <tbody>${auth.sources.map((s) => `<tr><td>${escapeHtml(s.label)}</td><td><span class="tag ${s.available ? 'ok' : 'warn'}">${s.available ? 'OK' : 'N/A'}</span></td><td style="font-size:11px;">${escapeHtml(s.masked || s.reason || '')}</td></tr>`).join('')}</tbody></table></div>
       <div class="code-block-sm" style="margin-top:8px;">${escapeHtml(auth.keychainCommands.readAccessToken)}
 ${escapeHtml(auth.keychainCommands.storeApiKey)}</div>
       <div style="display:flex;gap:6px;margin-top:8px;">
@@ -1070,18 +1107,20 @@ function renderCompareTab(body) {
     <div class="card">
       <h3>Cursor Hub vs. AGY Hub (<code>agy --hub</code> &amp; <code>pengzuhao/agy-hub</code>)</h3>
       <p class="muted" style="margin:0 0 10px;font-size:12px;">Side-by-side feature and UI parity audit.</p>
-      <table class="data-table">
-        <thead><tr><th>Area</th><th>Capability</th><th>AGY Hub</th><th>Cursor Hub</th><th>Status</th></tr></thead>
-        <tbody>
-          ${PARITY_MATRIX.map((r) => `<tr>
-            <td style="font-weight:600;white-space:nowrap;">${escapeHtml(r.area)}</td>
-            <td>${escapeHtml(r.feature)}</td>
-            <td class="muted">${escapeHtml(r.agy)}</td>
-            <td>${escapeHtml(r.cursor)}</td>
-            <td><span class="tag ${r.status === 'Parity' ? 'ok' : r.status === 'Extended' ? 'accent' : 'warn'}">${escapeHtml(r.status)}</span></td>
-          </tr>`).join('')}
-        </tbody>
-      </table>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>Area</th><th>Capability</th><th>AGY Hub</th><th>Cursor Hub</th><th>Status</th></tr></thead>
+          <tbody>
+            ${PARITY_MATRIX.map((r) => `<tr>
+              <td style="font-weight:600;white-space:nowrap;">${escapeHtml(r.area)}</td>
+              <td>${escapeHtml(r.feature)}</td>
+              <td class="muted">${escapeHtml(r.agy)}</td>
+              <td>${escapeHtml(r.cursor)}</td>
+              <td style="white-space:nowrap;"><span class="tag ${r.status === 'Parity' ? 'ok' : r.status === 'Extended' ? 'accent' : 'warn'}">${escapeHtml(r.status)}</span></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>`;
 }
@@ -1232,6 +1271,15 @@ function renderPalette(q) {
 
 function toggleSplit() {
   state.splitOpen = !state.splitOpen;
+  if (state.splitOpen && (window.innerWidth < 1460 || !$('side-panel').classList.contains('hidden'))) {
+    $('overview-panel').classList.add('collapsed');
+    $('btn-toggle-overview').classList.remove('active');
+    if (window.innerWidth < 1360 && !$('side-panel').classList.contains('hidden')) {
+      $('side-panel').classList.add('hidden');
+      $('sidepanel-resizer').classList.add('hidden');
+      $('btn-toggle-sidepanel').classList.remove('active');
+    }
+  }
   $('split-chat-pane').classList.toggle('hidden', !state.splitOpen);
   if (state.splitOpen) renderSplitPane();
 }
