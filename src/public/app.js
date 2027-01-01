@@ -1,6 +1,7 @@
 import { escapeHtml, renderMarkdown } from './markdown.js';
 import { renderDiffFileHtml } from './diff.js';
 import { VoiceController, listSpeechVoices } from './voice.js';
+import { WebTuiController } from './tui.js';
 
 const SLASH_COMMANDS = [
   { cmd: '/plan', desc: 'Draft an Implementation Plan artifact with Mermaid diagram' },
@@ -8,6 +9,9 @@ const SLASH_COMMANDS = [
   { cmd: '/agent', desc: 'Switch to Agent mode for edits and tool calls' },
   { cmd: '/diff', desc: 'Inspect Git changes and open the Review tab' },
   { cmd: '/review', desc: 'Open side-by-side Review panel' },
+  { cmd: '/schedule', desc: 'Open Scheduled Prompts panel (cron, interval, one-off)' },
+  { cmd: '/ui tui', desc: 'Switch to Terminal UI (TUI) mode' },
+  { cmd: '/ui chat', desc: 'Switch to Chat UI mode' },
   { cmd: '/voice', desc: 'Start or stop Live Voice mode (F6, MintRealtimeVoiceSecret)' },
   { cmd: '/voice dictate', desc: 'Toggle voice dictation (F5, AiService/StreamStt)' },
   { cmd: '/voice live', desc: 'Toggle two-way Live Voice session (grok-voice-3.0)' },
@@ -27,6 +31,8 @@ const PARITY_MATRIX = [
   { area: 'Server & Auth', feature: '#t=<token> bootstrap auth cleared from URL bar', agy: 'agy --hub', cursor: 'Built (HttpOnly SameSite=Strict)', status: 'Parity' },
   { area: 'Server & Auth', feature: 'Host & Origin guard + ssh -L port-match guide', agy: 'agy --hub', cursor: 'Built (401/403 + copy cmd)', status: 'Parity' },
   { area: 'Server & Auth', feature: 'macOS Keychain & Safe Storage v10 decryption', agy: 'OS keyring OAuth', cursor: 'Built (cursor-user + Cursor Key/Cursor)', status: 'Extended' },
+  { area: 'UI Modes', feature: 'Dual Chat UI & TUI + Default UI setting', agy: 'CLI TUI / --hub', cursor: 'Built (Web Chat + Web TUI + cursor-hub --tui)', status: 'Extended' },
+  { area: 'Automation', feature: 'Scheduled Prompts (interval / cron / one-off)', agy: '/schedule', cursor: 'Built (PromptScheduler + Run Now + SSE)', status: 'Parity' },
   { area: 'Chat Canvas', feature: 'Collapsible left rail, project-grouped threads, filters', agy: 'agy --hub', cursor: 'Built (All / Active / Needs you)', status: 'Parity' },
   { area: 'Chat Canvas', feature: 'Split conversation view (Ctrl+D)', agy: 'agy --hub', cursor: 'Built (dual thread panes)', status: 'Parity' },
   { area: 'Chat Canvas', feature: 'Slash commands (/), @ file mentions, thinking, tools', agy: 'agy --hub', cursor: 'Built (live autocomplete)', status: 'Parity' },
@@ -145,13 +151,14 @@ function updateVoiceUi(vs) {
   if (transcriptEl && vs.lastTranscript) transcriptEl.textContent = vs.lastTranscript;
   if (simBtn) simBtn.classList.toggle('hidden', !vs.simulatedMic);
   if (muteBtn) muteBtn.textContent = vs.muted ? 'Unmute' : 'Mute';
+  if (state.uiMode === 'tui' && typeof tui !== 'undefined') tui.render();
 }
 
 const voice = new VoiceController({
   getConfig: () => state.status?.config || {},
-  getComposerValue: () => $('composer-input')?.value || '',
+  getComposerValue: () => (state.uiMode === 'tui' ? $('tui-input')?.value : $('composer-input')?.value) || '',
   onTranscript: (text) => {
-    const input = $('composer-input');
+    const input = state.uiMode === 'tui' ? $('tui-input') : $('composer-input');
     if (input) {
       input.value = text;
       input.focus();
@@ -168,6 +175,61 @@ const voice = new VoiceController({
   onStateChange: updateVoiceUi,
   onToast: toast,
 });
+
+const tui = new WebTuiController({
+  getState: () => state,
+  getVoiceState: () => voice.getState(),
+  sendPrompt: (p) => sendPrompt(p),
+  voice,
+  onSwitchUi: (mode) => switchUiMode(mode),
+  onOpenTab: (t) => openTab(t),
+  onApi: (url, opts) => api(url, opts),
+  onToast: toast,
+  onSelectThread: (id) => selectThread(id),
+});
+
+let scheduleEs = null;
+function startScheduleStream() {
+  if (scheduleEs) return;
+  try {
+    scheduleEs = new EventSource('/api/hub/schedules/stream');
+    scheduleEs.addEventListener('schedule', async (ev) => {
+      let data;
+      try { data = JSON.parse(ev.data); } catch { return; }
+      if (data.type === 'completed') {
+        toast(`Scheduled prompt "${data.name}" finished`, 'ok');
+        const tr = await api('/api/threads').catch(() => ({ threads: state.threads }));
+        state.threads = tr.threads;
+        renderThreadsList();
+        if (state.uiMode === 'tui') { await tui.refreshSchedules(); tui.render(); }
+      } else if (data.type === 'error') {
+        toast(`Scheduled prompt "${data.name}" failed: ${data.error}`, 'err');
+      }
+    });
+  } catch { /* ignore */ }
+}
+
+function switchUiMode(mode, { persist = false } = {}) {
+  const next = mode === 'tui' ? 'tui' : 'chat';
+  state.uiMode = next;
+  $('btn-ui-chat')?.classList.toggle('active', next === 'chat');
+  $('btn-ui-tui')?.classList.toggle('active', next === 'tui');
+  $('primary-chat-pane')?.classList.toggle('hidden', next === 'tui');
+  $('tui-pane')?.classList.toggle('hidden', next !== 'tui');
+  if (next === 'tui') {
+    tui.mount($('tui-pane'));
+    tui.refreshSchedules().then(() => tui.render());
+    setTimeout(() => $('tui-input')?.focus(), 50);
+  } else {
+    renderMessages();
+    setTimeout(() => $('composer-input')?.focus(), 50);
+  }
+  if (persist) {
+    api('/api/config', { method: 'PATCH', body: JSON.stringify({ defaultUi: next }) })
+      .then((cfg) => { if (state.status) state.status.config = cfg; })
+      .catch(() => {});
+  }
+}
 
 async function api(url, opts = {}) {
   const res = await fetch(url, {
@@ -245,11 +307,17 @@ async function refreshAll() {
   renderModels();
   renderThreadsList();
   renderOverview();
+  startScheduleStream();
 
   if (!state.activeThreadId && state.threads.length > 0) {
     await selectThread(state.threads[0].id);
   } else if (state.activeThreadId) {
     await selectThread(state.activeThreadId, false);
+  }
+  if (!state.uiMode) {
+    switchUiMode(status.config?.defaultUi || 'chat');
+  } else if (state.uiMode === 'tui') {
+    tui.render();
   }
 }
 
@@ -389,6 +457,7 @@ function renderPendingChips() {
 }
 
 function renderMessages() {
+  if (state.uiMode === 'tui') { tui.render(); }
   const container = $('messages-container');
   const msgs = state.activeThread?.messages || [];
   const artifacts = state.activeThread?.artifacts || [];
@@ -533,6 +602,9 @@ async function sendPrompt(overridePrompt = null) {
   if (rawPrompt === '/hub') { input.value = ''; openTab('hub'); return; }
   if (rawPrompt === '/theme') { input.value = ''; toggleTheme(); return ''; }
   if (rawPrompt === '/new') { input.value = ''; await createNewThread(); return ''; }
+  if (rawPrompt === '/schedule') { input.value = ''; openTab('workflows'); return ''; }
+  if (rawPrompt === '/ui tui') { input.value = ''; switchUiMode('tui'); return ''; }
+  if (rawPrompt === '/ui chat') { input.value = ''; switchUiMode('chat'); return ''; }
   if (rawPrompt === '/voice' || rawPrompt === '/voice live') { input.value = ''; await voice.toggleLive(); return ''; }
   if (rawPrompt === '/voice dictate' || rawPrompt === '/record') { input.value = ''; await voice.toggleDictate(); return ''; }
   if (rawPrompt === '/cloud') {
@@ -1031,23 +1103,106 @@ async function renderWorkflowsTab(body) {
       ${subs.length ? subs.map((sa) => `<div class="ov-list-item"><span><strong>${escapeHtml(sa.name)}</strong> — ${escapeHtml(sa.summary || '')}</span><span class="tag ok">${escapeHtml(sa.status)}</span></div>`).join('') : '<div class="muted" style="font-size:12px;">No subagents started in this conversation yet.</div>'}
     </div>
     <div class="card">
-      <h3>Scheduled Tasks</h3>
-      <div style="display:flex;gap:6px;margin-bottom:8px;">
-        <input id="sch-name" class="text-input" placeholder="Task label" />
-        <input id="sch-cron" class="text-input" style="max-width:130px;font-family:var(--font-mono);" value="0 9 * * 1-5" />
-        <button id="sch-add" class="btn-primary btn-xs">Add</button>
+      <h3>Scheduled Prompts <span class="tag accent">${(sch.schedules || []).length}</span></h3>
+      <div class="muted" style="font-size:11px;margin-bottom:8px;">Runs prompts automatically on a schedule against your active backend (<code>cli</code> / <code>grpc</code> / <code>sim</code>). Accessible in Chat UI, Web TUI (<code>/schedule</code>), and CLI (<code>cursor-hub schedule</code>).</div>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <input id="sch-name" class="text-input" style="flex:1;min-width:140px;" placeholder="Schedule name (e.g. Daily git audit)" />
+          <select id="sch-kind" class="mini-select" style="height:30px;">
+            <option value="interval">Every interval</option>
+            <option value="cron">Cron (5-field)</option>
+            <option value="once">One-off</option>
+          </select>
+          <input id="sch-spec" class="text-input" style="max-width:150px;font-family:var(--font-mono);" value="30m" placeholder="30m / 0 9 * * 1-5" />
+        </div>
+        <textarea id="sch-prompt" class="text-input" rows="2" placeholder="Prompt to run automatically… (e.g. Summarize git status and flag any risky changes)"></textarea>
+        <div style="display:flex;justify-content:flex-end;">
+          <button id="sch-add" class="btn-primary btn-xs">Create Scheduled Prompt</button>
+        </div>
       </div>
-      ${(sch.schedules || []).map((s) => `<div class="ov-list-item"><span>${escapeHtml(s.name)} <code>${escapeHtml(s.cron)}</code></span><button class="icon-btn-sm" data-del-sch="${s.id}">×</button></div>`).join('') || '<div class="muted" style="font-size:12px;">No scheduled tasks.</div>'}
+      <div id="sch-list">
+        ${(sch.schedules || []).map((s) => {
+          const spec = s.kind === 'interval' ? `every ${s.interval}` : s.kind === 'once' ? `once ${String(s.runAt || '').slice(0, 16)}` : s.cron;
+          const nextLabel = s.nextRunAt ? new Date(s.nextRunAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+          const statusCls = s.lastStatus === 'ok' ? 'ok' : s.lastStatus === 'error' ? 'err' : s.lastStatus === 'running' ? 'accent' : 'warn';
+          return `<div class="ov-list-item" style="flex-direction:column;align-items:stretch;gap:5px;padding:8px 0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span><strong>${escapeHtml(s.name)}</strong> <code style="font-size:10px;">${escapeHtml(spec || '')}</code> <span class="tag ${s.enabled === false ? 'warn' : statusCls}">${s.enabled === false ? 'PAUSED' : escapeHtml((s.lastStatus || 'ACTIVE').toUpperCase())}</span></span>
+              <span style="display:flex;gap:4px;flex-shrink:0;">
+                <button class="btn-secondary btn-xs" data-run-sch="${escapeHtml(s.id)}">Run Now</button>
+                <button class="btn-secondary btn-xs" data-toggle-sch="${escapeHtml(s.id)}" data-enabled="${s.enabled !== false}">${s.enabled === false ? 'Resume' : 'Pause'}</button>
+                ${s.lastThreadId ? `<button class="btn-secondary btn-xs" data-open-sch-thread="${escapeHtml(s.lastThreadId)}">Open</button>` : ''}
+                <button class="icon-btn-sm" data-del-sch="${escapeHtml(s.id)}" title="Delete schedule">×</button>
+              </span>
+            </div>
+            <div class="muted" style="font-size:11px;">${escapeHtml((s.prompt || '').slice(0, 120))} · Runs: ${s.runCount || 0} · Next: ${escapeHtml(nextLabel)}${s.lastError ? ` · Error: ${escapeHtml(s.lastError.slice(0, 80))}` : ''}</div>
+          </div>`;
+        }).join('') || '<div class="muted" style="font-size:12px;">No scheduled prompts yet.</div>'}
+      </div>
     </div>
   </div>`;
 
+  const kindSel = $('sch-kind');
+  const specInp = $('sch-spec');
+  kindSel.onchange = () => {
+    if (kindSel.value === 'interval') specInp.value = '30m';
+    else if (kindSel.value === 'cron') specInp.value = '0 9 * * 1-5';
+    else specInp.value = new Date(Date.now() + 3600_000).toISOString().slice(0, 16);
+  };
+
   $('sch-add').onclick = async () => {
     const name = $('sch-name').value.trim();
-    const cron = $('sch-cron').value.trim();
-    if (!name) return;
-    await api('/api/hub/schedules', { method: 'POST', body: JSON.stringify({ name, cron }) });
-    renderWorkflowsTab(body);
+    const kind = kindSel.value;
+    const spec = specInp.value.trim();
+    const prompt = $('sch-prompt').value.trim() || name;
+    if (!name || !prompt) { toast('Enter a schedule name and prompt.', 'err'); return; }
+    const payload = { name, prompt, kind };
+    if (kind === 'interval') payload.interval = spec;
+    else if (kind === 'cron') payload.cron = spec;
+    else payload.runAt = spec;
+    try {
+      await api('/api/hub/schedules', { method: 'POST', body: JSON.stringify(payload) });
+      toast(`Scheduled prompt "${name}" created`, 'ok');
+      renderWorkflowsTab(body);
+    } catch (err) { toast(err.message, 'err'); }
   };
+
+  body.querySelectorAll('[data-run-sch]').forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.runSch;
+      b.disabled = true;
+      b.textContent = 'Running…';
+      try {
+        const res = await api(`/api/hub/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' });
+        toast('Scheduled prompt executed', 'ok');
+        const tr = await api('/api/threads').catch(() => ({ threads: state.threads }));
+        state.threads = tr.threads;
+        renderThreadsList();
+        if (res.threadId) await selectThread(res.threadId);
+        renderWorkflowsTab(body);
+      } catch (err) {
+        toast(err.message, 'err');
+        renderWorkflowsTab(body);
+      }
+    };
+  });
+  body.querySelectorAll('[data-toggle-sch]').forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.toggleSch;
+      const enabled = b.dataset.enabled !== 'true';
+      await api(`/api/hub/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) });
+      renderWorkflowsTab(body);
+    };
+  });
+  body.querySelectorAll('[data-open-sch-thread]').forEach((b) => {
+    b.onclick = () => selectThread(b.dataset.openSchThread);
+  });
+  body.querySelectorAll('[data-del-sch]').forEach((b) => {
+    b.onclick = async () => {
+      await api(`/api/hub/schedules/${encodeURIComponent(b.dataset.delSch)}`, { method: 'DELETE' });
+      renderWorkflowsTab(body);
+    };
+  });
 }
 
 // ---------- Plugins & MCP Tab ----------
@@ -1314,8 +1469,9 @@ function openSettings() {
   const cfg = state.status?.config || {};
   $('settings-body').innerHTML = `
     <div class="card">
-      <h3>Appearance</h3>
-      <div style="display:flex;gap:10px;align-items:center;">
+      <h3>Appearance &amp; Default UI</h3>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <select id="set-default-ui" class="mini-select" title="Default workspace UI"><option value="chat">Default UI: Chat UI</option><option value="tui">Default UI: TUI</option></select>
         <select id="set-theme" class="mini-select"><option value="dark">Dark</option><option value="light">Light</option><option value="auto">Auto</option></select>
         <select id="set-width" class="mini-select"><option value="comfortable">Comfortable width</option><option value="wide">Wide width</option></select>
       </div>
@@ -1377,6 +1533,7 @@ function openSettings() {
         <button id="btn-save-settings" class="btn-primary btn-xs">Save Settings</button>
       </div>
     </div>`;
+  $('set-default-ui').value = cfg.defaultUi || 'chat';
   $('set-theme').value = cfg.theme || 'dark';
   $('set-width').value = cfg.conversationWidth || 'comfortable';
   $('set-backend').value = cfg.backend || 'auto';
@@ -1385,9 +1542,11 @@ function openSettings() {
   $('set-voice-lang').value = cfg.voiceLang || 'en-US';
   if (cfg.voiceName) $('set-voice-name').value = cfg.voiceName;
   $('btn-save-settings').onclick = async () => {
+    const chosenUi = $('set-default-ui').value;
     await api('/api/config', {
       method: 'PATCH',
       body: JSON.stringify({
+        defaultUi: chosenUi,
         theme: $('set-theme').value,
         conversationWidth: $('set-width').value,
         showQuotaIndicator: $('set-quota').checked,
@@ -1407,6 +1566,7 @@ function openSettings() {
       }),
     });
     $('settings-modal').classList.add('hidden');
+    switchUiMode(chosenUi);
     await refreshAll();
     toast('Settings saved', 'ok');
   };
@@ -1427,6 +1587,9 @@ function renderPalette(q) {
     ...['review', 'files', 'terminal', 'artifacts', 'workflows', 'plugins', 'hub', 'grpc', 'compare'].map((k) => ({ label: `Open ${TAB_TITLES[k]}`, meta: 'Panel', run: () => openTab(k) })),
     { label: 'Voice Dictation (Cursor StreamStt)', meta: 'F5', run: () => voice.toggleDictate() },
     { label: 'Start / Stop Live Voice Mode (grok-voice-3.0)', meta: 'F6', run: () => voice.toggleLive() },
+    { label: 'Switch to Terminal UI (TUI)', meta: 'UI Mode', run: () => switchUiMode('tui') },
+    { label: 'Switch to Chat UI', meta: 'UI Mode', run: () => switchUiMode('chat') },
+    { label: 'Scheduled Prompts (cron / interval / once)', meta: 'Panel', run: () => openTab('workflows') },
     { label: 'New conversation', meta: 'Action', run: () => createNewThread() },
     { label: 'Toggle Dark / Light theme', meta: 'Theme', run: () => toggleTheme() },
     { label: 'Toggle Split View', meta: 'Ctrl+D', run: () => toggleSplit() },
@@ -1465,6 +1628,8 @@ function wireEvents() {
   $('btn-auth-footer').onclick = () => openTab('grpc');
   $('btn-quota-pill').onclick = () => openTab('grpc');
   $('btn-cloud-send').onclick = () => toast('Cloud send: grok cloud send -m "<task>" (requires git origin)', 'ok');
+  $('btn-ui-chat').onclick = () => switchUiMode('chat');
+  $('btn-ui-tui').onclick = () => switchUiMode('tui');
   $('btn-voice-dictate').onclick = () => voice.toggleDictate();
   $('btn-voice-live').onclick = () => voice.toggleLive();
   $('btn-live-mute').onclick = () => voice.toggleMute();

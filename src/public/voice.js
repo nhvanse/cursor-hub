@@ -325,11 +325,17 @@ export class VoiceController {
   }
 
   async stopDictate() {
-    if (this.transport === 'cursor-stream-stt' && this.pcmChunks.length > 0) {
+    if (this.transport === 'cursor-stream-stt') {
       const chunks = this.pcmChunks.slice();
       this.pcmChunks = [];
       this._stopMicCapture();
       this.dictating = false;
+      if (!chunks.length) {
+        this.transport = 'idle';
+        this.cb.onToast?.('No audio captured for StreamStt — try speaking for at least 1 second.', 'warn');
+        this._emit();
+        return;
+      }
       this._emit();
       const cfg = this.cb.getConfig?.() || {};
       try {

@@ -148,11 +148,45 @@ test('end-to-end loopback security, #t= bootstrap auth, SSE chat, artifacts, ter
     assert.equal(procs.managedPid, process.pid);
     const logs = await (await fetch(`${base}/api/hub/logs?lines=20`, { headers: hdrs })).json();
     assert.ok(Array.isArray(logs.lines));
-    const schAdd = await (await fetch(`${base}/api/hub/schedules`, { method: 'POST', headers: hdrs, body: JSON.stringify({ name: 'Daily check', cron: '0 9 * * 1-5' }) })).json();
+    const schAdd = await (await fetch(`${base}/api/hub/schedules`, {
+      method: 'POST',
+      headers: hdrs,
+      body: JSON.stringify({ name: 'Daily check', kind: 'cron', cron: '0 9 * * 1-5', prompt: 'Summarize git status' }),
+    })).json();
     assert.ok(schAdd.id);
+    assert.ok(schAdd.nextRunAt > Date.now());
     const schList = await (await fetch(`${base}/api/hub/schedules`, { headers: hdrs })).json();
     assert.equal(schList.schedules.length, 1);
+
+    // Pause / Resume / Run Now
+    const schPause = await (await fetch(`${base}/api/hub/schedules/${schAdd.id}`, {
+      method: 'PATCH',
+      headers: hdrs,
+      body: JSON.stringify({ enabled: false }),
+    })).json();
+    assert.equal(schPause.enabled, false);
+    assert.equal(schPause.nextRunAt, null);
+
+    const schRun = await (await fetch(`${base}/api/hub/schedules/${schAdd.id}/run`, {
+      method: 'POST',
+      headers: hdrs,
+    })).json();
+    assert.equal(schRun.ok, true);
+    assert.ok(schRun.threadId);
+    assert.equal(schRun.schedule.runCount, 1);
+    assert.equal(schRun.schedule.lastStatus, 'ok');
+
     await fetch(`${base}/api/hub/schedules/${schAdd.id}`, { method: 'DELETE', headers: hdrs });
+
+    // Default UI config setting roundtrip (Chat UI | TUI)
+    const cfgPatch = await (await fetch(`${base}/api/config`, {
+      method: 'PATCH',
+      headers: hdrs,
+      body: JSON.stringify({ defaultUi: 'tui' }),
+    })).json();
+    assert.equal(cfgPatch.defaultUi, 'tui');
+    await fetch(`${base}/api/config`, { method: 'PATCH', headers: hdrs, body: JSON.stringify({ defaultUi: 'chat' }) });
+
     const rpcCall = await (await fetch(`${base}/api/rpc/call`, { method: 'POST', headers: hdrs, body: JSON.stringify({ endpoint: 'getCurrentPeriodUsage', payload: {} }) })).json();
     assert.equal(rpcCall.live, false);
     assert.ok(rpcCall.simulatedHint);
@@ -184,13 +218,20 @@ test('end-to-end loopback security, #t= bootstrap auth, SSE chat, artifacts, ter
     const vStart = await fetch(`${base}/api/voice/realtime/start`, { method: 'POST', headers: hdrs, body: JSON.stringify({ language: 'en-US' }) });
     assert.equal(vStart.status, 401);
 
-    // CLI subcommands smoke
+    // CLI subcommands & TUI smoke
     const cliStatus = execFileSync('node', ['./bin/cursor-hub.mjs', 'status', '--json'], { encoding: 'utf8' });
     const parsedCli = JSON.parse(cliStatus);
     assert.equal(parsedCli.version, '1.0.0');
 
     const cliModels = execFileSync('node', ['./bin/cursor-hub.mjs', 'models', '--json'], { encoding: 'utf8' });
     assert.ok(JSON.parse(cliModels).models.length > 0);
+
+    const cliTuiOut = execFileSync('node', ['./bin/cursor-hub.mjs', '--tui'], {
+      input: '/voice status\n/schedule list\n/quit\n',
+      encoding: 'utf8',
+    });
+    assert.ok(cliTuiOut.includes('Voice Status'));
+    assert.ok(cliTuiOut.includes('Exited Cursor Hub TUI'));
   } finally {
     await hub.close();
     fs.rmSync(tmpHome, { recursive: true, force: true });

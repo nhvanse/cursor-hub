@@ -28,7 +28,8 @@ import {
 } from '../src/proto.mjs';
 import { buildRealtimeWsUrl, buildSessionUpdatePayload } from '../src/realtime-voice.mjs';
 import { normalizeUsageResponse } from '../src/grpc-client.mjs';
-import { parseStreamJsonEvent } from '../src/cli-adapter.mjs';
+import { buildCliArgs, isUnifiedGrokVersion, parseCliModelsOutput, parseStreamJsonEvent } from '../src/cli-adapter.mjs';
+import { computeNextCronRun, normalizeScheduleInput, parseCronExpression, parseIntervalMs } from '../src/scheduler.mjs';
 import { parseBridgeReadyLine, READY_LINE_PREFIX } from '../src/sdk-bridge.mjs';
 
 test('Cursor Safe Storage v10/v11 roundtrip on macOS (1003 iters) and Linux (1 iter)', () => {
@@ -215,4 +216,43 @@ test('Cursor Voice gRPC codecs (StreamStt, TranscribeAudio, TextToSpeech), realt
   const scrubbed = redactSensitive('{"clientSecret":"cs_live_secret_999"} xai-client-secret.ephemeral_abc123');
   assert.ok(!scrubbed.includes('cs_live_secret_999'));
   assert.ok(!scrubbed.includes('ephemeral_abc123'));
+});
+
+test('Grok 2.0.31 unified CLI detection, flags, model parser, and Scheduled Prompt cron/interval engine', () => {
+  // Unified detection even when invoked through cursor-agent symlink
+  assert.equal(isUnifiedGrokVersion('grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]', '/home/u/.local/bin/cursor-agent'), true);
+  assert.equal(isUnifiedGrokVersion('2026.05.16-0338208', '/home/u/.local/bin/cursor-agent'), false);
+
+  // Unified grok args MUST NOT include legacy --trust, --mode, --force, or --auto-review
+  const uArgs = buildCliArgs({ kind: 'grok-unified', prompt: 'update the changelog', cwd: '/repo', model: 'grok-4.7', mode: 'plan', permission: 'force', effort: 'high' });
+  assert.deepEqual(uArgs.slice(0, 5), ['-p', 'update the changelog', '--output-format', 'stream-json', '--include-partial-messages']);
+  assert.ok(uArgs.includes('--permission-mode') && uArgs.includes('plan'));
+  assert.ok(uArgs.includes('--cwd') && uArgs.includes('/repo'));
+  assert.ok(!uArgs.includes('--trust'));
+  assert.ok(!uArgs.includes('--mode'));
+  assert.ok(!uArgs.includes('--auto-review'));
+
+  const uForce = buildCliArgs({ kind: 'grok-unified', prompt: 'fix tests', mode: 'agent', permission: 'force' });
+  assert.ok(uForce.includes('--always-approve'));
+
+  // Model output parser skips unauthenticated preamble
+  assert.deepEqual(parseCliModelsOutput('You are not authenticated.\n\nDefault model: default\n\nAvailable models:\n  * default (default)\n'), []);
+  const parsedModels = parseCliModelsOutput('Available models:\n  * grok-4.7 (latest)\n  * composer-2.5\n');
+  assert.equal(parsedModels.length, 2);
+  assert.equal(parsedModels[0].id, 'grok-4.7');
+
+  // Scheduler cron / interval / validation
+  assert.ok(parseCronExpression('0 9 * * 1-5'));
+  assert.equal(parseCronExpression('bad cron'), null);
+  const baseMs = Date.parse('2027-01-04T08:00:00Z'); // Monday
+  const nextMs = computeNextCronRun('0 9 * * 1-5', baseMs);
+  assert.ok(nextMs > baseMs);
+  assert.equal(parseIntervalMs('10s'), 60_000); // enforces 60s minimum like grok /loop
+  assert.equal(parseIntervalMs('30m'), 1_800_000);
+  assert.equal(parseIntervalMs('2h'), 7_200_000);
+
+  const norm = normalizeScheduleInput({ name: 'Audit', prompt: 'Check git status', kind: 'interval', interval: '15m' }, '/repo');
+  assert.equal(norm.interval, '15m');
+  assert.ok(norm.nextRunAt > Date.now());
+  assert.throws(() => normalizeScheduleInput({ name: 'Bad', prompt: 'x', kind: 'cron', cron: '99 * * * *' }));
 });

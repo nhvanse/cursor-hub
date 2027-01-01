@@ -50,9 +50,13 @@
 | :---: | :---: |
 | ![Hub Manager](./docs/screenshots/05-hub-manager.png) | ![Live Voice Mode](./docs/screenshots/08-live-voice-mode.png) |
 
-| Light Mode & Built-In Parity Matrix | |
+| Light Mode & Built-In Parity Matrix | Scheduled Prompts (`interval` / `cron` / `once`) |
 | :---: | :---: |
-| ![Light mode parity](./docs/screenshots/07-light-mode-parity.png) | |
+| ![Light mode parity](./docs/screenshots/07-light-mode-parity.png) | ![Scheduled Prompts](./docs/screenshots/09-scheduled-prompts.png) |
+
+| Browser Terminal UI (TUI) with Voice/Live & Schedules | |
+| :---: | :---: |
+| ![Web TUI mode](./docs/screenshots/10-web-tui-voice-schedules.png) | |
 
 ---
 
@@ -62,11 +66,13 @@
 | --- | :---: | :---: | :---: | --- |
 | Loopback-only HTTP + `#t=` bootstrap | Yes | Yes | Yes | **Parity** |
 | Host/Origin validation + `ssh -L` docs | Yes | Yes | Yes | **Parity** |
+| Dual Chat UI & TUI + Default UI setting | CLI TUI / `--hub` | No | **Yes (Web Chat + Web TUI + `cursor-hub --tui`)** | **Extended** |
+| Scheduled Prompts (`interval` / `cron` / `once`) | `/schedule` | No | **Yes (`PromptScheduler` + Run Now + SSE + CLI)** | **Parity** |
 | Project-grouped threads, pin/fork/delete | Yes | No | Yes | **Parity** |
 | Split pane (`Ctrl+D`) & Command Palette (`Ctrl+K`) | Yes | No | Yes | **Parity** |
 | Slash `/` & `@` file mention menus | Yes | No | Yes | **Parity** |
-| Voice Dictation (`F5` / `/voice dictate` / `/record`) | Yes | No | **Yes (`AiService/StreamStt` + Browser fallback)** | **Cursor Native** |
-| Live Voice Mode (`F6` / `/voice live` / `Live` button) | Yes | No | **Yes (`MintRealtimeVoiceSecret` → `grok-voice-3.0` WS relay)** | **Cursor Native** |
+| Voice Dictation (`F5` / `/voice dictate` / `/record`) | Yes | No | **Yes (`AiService/StreamStt` + Browser/CLI fallback) in Chat & TUI** | **Cursor Native** |
+| Live Voice Mode (`F6` / `/voice live` / `Live` button) | Yes | No | **Yes (`MintRealtimeVoiceSecret` → `grok-voice-3.0` WS relay) in Chat & TUI** | **Cursor Native** |
 | Git Review diffs + inline comments + Commit/Push | Yes | No | Yes | **Parity** |
 | Files tree + code viewer + Quote | Yes | No | Yes | **Parity** |
 | Multi-tab Terminal | Yes | No | Yes | **Parity** |
@@ -74,6 +80,7 @@
 | Plugins / Rules / Skills / MCP inspector | Yes | No | Yes | **Parity** |
 | Stray process / stale binary scanner + cleanup | No | Yes | Yes | **Parity** |
 | `--add-dir` + workspace auto-discovery + logs | `--add-dir` only | Yes | Yes | **Parity** |
+| **Unified `grok 2.0.31` CLI adapter (`whoami`, `--permission-mode`, `agent stdio`)** | N/A | N/A | **Yes** (verified against live `grok 2.0.31`) | **Cursor Native** |
 | **macOS Keychain (`cursor-access-token`) + `Cursor Safe Storage` v10 decryption** | N/A | N/A | **Yes** | **Cursor Native** |
 | **Connect-RPC / gRPC inspector (`api2.cursor.sh`, Jyh checksum, 5-byte envelope codec)** | N/A | N/A | **Yes** | **Cursor Native** |
 | **DashboardService % usage pools (fixes `bonusSpend` inflation)** | `/usage` (5h/weekly) | No | **Yes** (monthly % + On-Demand) | **Cursor Native** |

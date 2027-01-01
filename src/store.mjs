@@ -245,6 +245,11 @@ export class HubStore {
     return this.schedules;
   }
 
+  getSchedule(id) {
+    this.ensureLoaded();
+    return this.schedules.find((s) => s.id === id) || null;
+  }
+
   addSchedule(item) {
     this.ensureLoaded();
     const rec = {
@@ -256,6 +261,15 @@ export class HubStore {
     this.schedules.push(rec);
     atomicWriteJson(getPaths().schedulesFile, this.schedules, 0o600);
     return rec;
+  }
+
+  updateSchedule(id, patch) {
+    this.ensureLoaded();
+    const idx = this.schedules.findIndex((s) => s.id === id);
+    if (idx < 0) return null;
+    this.schedules[idx] = { ...this.schedules[idx], ...patch, updatedAt: Date.now() };
+    atomicWriteJson(getPaths().schedulesFile, this.schedules, 0o600);
+    return this.schedules[idx];
   }
 
   deleteSchedule(id) {

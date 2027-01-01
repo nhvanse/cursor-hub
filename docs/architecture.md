@@ -37,9 +37,11 @@ flowchart LR
 | `src/workspace.mjs` | Path-jailed workspace tree & file reader (`403` on traversal), quick search, customizations scanner (`.cursorrules`, `.cursor/rules/*`, `AGENTS.md`, `.grok/workflows/*`, `.agents/skills/*`, `mcp.json`), and workspace auto-discovery (`storage.json` + local repo scan). |
 | `src/terminal.mjs` | Multi-tab streaming shell session runner over SSE with persistent `cwd` (`cd` interception), command history, and `SIGTERM` interruption. |
 | `src/process-scanner.mjs` | Scans `ps` output for managed/stray `cursor-hub` server processes (excluding shell wrappers & one-shot subcommands), `cursor-agent`/`grok`, and `cursor-sdk-bridge`, checking executable inode staleness on Linux. |
-| `src/store.mjs` | Atomic JSON persistence under `~/.cursor-hub/data/` for threads, messages, artifacts (mirrored to disk for Refresh), subagents, inline review comments, and scheduled tasks. |
-| `src/server.mjs` | Loopback HTTP/1.1 + SSE API server (including `/api/voice/*` routes) and static UI host (`src/public/*`). |
-| `src/public/*` | Zero-dependency Vanilla HTML/CSS/JS SPA matching `agy --hub` layout (`index.html`, `styles.css`, `app.js`, `voice.js` for `F5`/`F6` Cursor Voice gRPC + browser fallback, `markdown.js` with inline SVG Mermaid flowcharts, `diff.js` for stacked & split diffs). |
+| `src/store.mjs` | Atomic JSON persistence under `~/.cursor-hub/data/` for threads, messages, artifacts (mirrored to disk for Refresh), subagents, inline review comments, and scheduled prompts (`updateSchedule`, `getSchedule`). |
+| `src/scheduler.mjs` | Zero-dependency Scheduled Prompt runner (`interval` min 60s, 5-field `cron`, `once` ISO timestamps) executing due prompts against the active backend with SSE event emission and Run Now / Pause / Resume. |
+| `src/tui-cli.mjs` | Native Terminal CLI TUI (`cursor-hub --tui`) using `node:readline` + ANSI colors, sharing `store`, `PromptScheduler`, `CursorGrpcClient`, and `realtimeVoiceRelay` with Voice (`StreamStt` via `rec`/`arecord`/`sox`/`ffmpeg`) & Live Voice (`grok-voice-3.0` + simulated fallback). |
+| `src/server.mjs` | Loopback HTTP/1.1 + SSE API server (including `/api/voice/*` and `/api/hub/schedules*` routes) and static UI host (`src/public/*`). |
+| `src/public/*` | Zero-dependency Vanilla HTML/CSS/JS SPA matching `agy --hub` layout (`index.html`, `styles.css`, `app.js`, `tui.js` for Web TUI mode, `voice.js` for `F5`/`F6` Cursor Voice gRPC + browser fallback, `markdown.js` with inline SVG Mermaid flowcharts, `diff.js` for stacked & split diffs). |
 
 ## Bootstrap Auth & Session Flow
 

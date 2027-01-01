@@ -971,6 +971,116 @@ tr:hover .diff-cmt-btn { opacity: 1; }
 .live-voice-transcript { font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
 .live-voice-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 
+/* Chat UI | TUI Switcher & Browser Terminal UI */
+.ui-switcher {
+  display: inline-flex; align-items: center; padding: 2px; border-radius: 7px;
+  border: 1px solid var(--border-strong); background: var(--bg-panel); gap: 2px; margin-right: 4px;
+}
+.ui-switch-btn {
+  height: 22px; padding: 0 8px; border-radius: 5px; border: none;
+  background: transparent; color: var(--text-muted); font-family: var(--font-mono);
+  font-size: 10.5px; font-weight: 600; cursor: pointer; transition: all var(--transition);
+}
+.ui-switch-btn:hover { color: var(--text-primary); }
+.ui-switch-btn.active { background: var(--accent); color: #fff; }
+
+.tui-pane {
+  flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--bg-root); padding: 12px 14px; font-family: var(--font-mono);
+}
+.tui-frame {
+  flex: 1; display: flex; flex-direction: column; min-height: 0;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  background: #0b0e14; color: #dbe4f0; overflow: hidden;
+}
+:root[data-theme="light"] .tui-frame {
+  background: #f4f6fa; color: #1b2230;
+}
+.tui-banner {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  padding: 8px 12px; border-bottom: 1px solid var(--border);
+  background: rgba(78, 161, 243, 0.08); font-size: 11px;
+}
+.tui-title { font-weight: 700; color: var(--accent); letter-spacing: 0.06em; }
+.tui-meta { color: var(--text-secondary); }
+.tui-badge {
+  font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
+  border: 1px solid var(--border-strong); letter-spacing: 0.04em;
+}
+.tui-badge.ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.35); background: var(--ok-soft); }
+.tui-badge.sim { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); background: var(--warn-soft); }
+.tui-badge.dim { color: var(--text-muted); }
+
+.tui-transcript {
+  flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+  font-size: 12px; line-height: 1.5;
+}
+.tui-turn { display: flex; flex-direction: column; gap: 4px; }
+.tui-user { flex-direction: row; align-items: baseline; gap: 6px; color: var(--text-primary); font-weight: 600; }
+.tui-prompt-sigil { color: var(--accent); font-weight: 700; flex-shrink: 0; }
+.tui-asst-head { display: flex; align-items: center; gap: 6px; font-size: 10.5px; }
+.tui-tool { font-size: 11px; color: var(--text-secondary); padding-left: 4px; }
+.tui-pre {
+  margin: 0; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 12px;
+}
+.tui-dim { color: var(--text-muted); font-size: 11px; }
+.tui-cursor { display: inline-block; color: var(--accent); animation: tuiBlink 0.9s steps(1) infinite; }
+@keyframes tuiBlink { 50% { opacity: 0; } }
+
+.tui-schedules-drawer {
+  border-top: 1px solid var(--border); padding: 8px 12px; max-height: 165px; overflow-y: auto;
+  background: rgba(255, 255, 255, 0.02); font-size: 11px;
+}
+.tui-sch-head { display: flex; justify-content: space-between; margin-bottom: 6px; font-weight: 700; color: var(--accent); }
+.tui-sch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 0; border-bottom: 1px dashed var(--border);
+}
+.tui-sch-acts { display: flex; gap: 4px; flex-shrink: 0; }
+
+.tui-voice-strip {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 7px 12px; border-top: 1px solid var(--border); background: var(--bg-panel); font-size: 11px;
+}
+.tui-voice-strip.live { border-top-color: var(--accent); background: var(--accent-soft); }
+.tui-voice-strip.sim { border-top-color: var(--warn); background: var(--warn-soft); }
+.tui-voice-strip.rec { border-top-color: var(--err); background: var(--err-soft); }
+.tui-voice-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.tui-wave { color: var(--accent); font-size: 13px; letter-spacing: 1px; flex-shrink: 0; }
+.tui-voice-strip.sim .tui-wave, .tui-voice-strip.sim .tui-voice-state { color: var(--warn); }
+.tui-voice-strip.rec .tui-wave, .tui-voice-strip.rec .tui-voice-state { color: var(--err); }
+.tui-voice-state { font-weight: 700; font-size: 10.5px; letter-spacing: 0.04em; white-space: nowrap; flex-shrink: 0; }
+.tui-voice-transport {
+  font-size: 9.5px; padding: 1px 5px; border-radius: 99px;
+  border: 1px solid var(--border-strong); color: var(--text-secondary); white-space: nowrap; flex-shrink: 0;
+}
+.tui-voice-line { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.tui-voice-btns { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+
+.tui-keybtn {
+  padding: 2px 7px; border-radius: 4px; border: 1px solid var(--border-strong);
+  background: var(--bg-elevated); color: var(--text-primary); font-family: inherit;
+  font-size: 10.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.tui-keybtn:hover { border-color: var(--accent); color: var(--accent); }
+.tui-keybtn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.tui-keybtn.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+
+.tui-prompt-bar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border-top: 1px solid var(--border); background: var(--bg-surface);
+}
+.tui-input {
+  flex: 1; border: none; outline: none; background: transparent; color: var(--text-primary);
+  font-family: inherit; font-size: 12.5px; min-width: 0;
+}
+.tui-footer-hints {
+  display: flex; justify-content: space-between; gap: 8px; padding: 4px 12px 6px;
+  border-top: 1px solid var(--border); font-size: 10px; color: var(--text-muted);
+}
+.tui-footer-hints span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tui-footer-hints span:last-child { white-space: nowrap; flex-shrink: 0; }
+
 /* Responsive */
 @media (max-width: 1120px) {
   .overview-panel { display: none; }

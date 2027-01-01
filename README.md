@@ -44,6 +44,14 @@ All screenshots below are captured directly from the running loopback server (`n
 
 ![Live Voice Mode bar with waveform, transport pill, Simulate, Mute, Interrupt, and End controls](./docs/screenshots/08-live-voice-mode.png)
 
+### Scheduled Prompts (`interval` / `cron` / `once` + Run Now)
+
+![Scheduled Prompts panel with interval/cron/one-off form, Run Now, Pause, and live SSE status](./docs/screenshots/09-scheduled-prompts.png)
+
+### Browser Terminal UI (TUI) with Voice/Live & Schedules
+
+![Web TUI mode showing ASCII audio waveform, Voice/Live buttons, Scheduled Prompts drawer, and monospace transcript](./docs/screenshots/10-web-tui-voice-schedules.png)
+
 ## Quick Start
 
 ```bash
@@ -51,6 +59,10 @@ cd cursor-hub
 node ./bin/cursor-hub.mjs --hub
 # or custom port & extra workspaces:
 node ./bin/cursor-hub.mjs --hub --hub-port 4401 --add-dir /path/to/repo
+# or launch native Terminal UI (TUI) sharing threads, Voice gRPC & Scheduled Prompts:
+node ./bin/cursor-hub.mjs --tui
+# or persist default UI (chat | tui):
+node ./bin/cursor-hub.mjs --hub --ui tui
 ```
 
 Open the printed loopback URL (including `#t=<token>`):
@@ -77,12 +89,14 @@ node ./bin/cursor-hub.mjs --hub --hub-port 4400
 
 | Command | Description |
 | --- | --- |
-| `cursor-hub --hub [--hub-port <port>] [--add-dir <path>]` | Launch the local loopback Web UI |
+| `cursor-hub --hub [--hub-port <port>] [--ui chat\|tui] [--add-dir <path>]` | Launch the local loopback Web UI (Chat UI + Web TUI) |
+| `cursor-hub --tui [--cwd <path>] [--model <id>]` | Launch native Terminal UI with Voice/Live (`StreamStt` / `grok-voice-3.0`) & Scheduled Prompts |
+| `cursor-hub schedule [list\|add\|pause\|resume\|del]` | Manage scheduled prompts (`interval`, `cron`, `once`) from the terminal |
 | `cursor-hub status [--json]` | Show daemon health, auth source, CLI/SDK binaries, processes, workspaces |
 | `cursor-hub auth [--json]` | Inspect macOS Keychain, `Cursor Safe Storage`, `auth.json`, `CURSOR_API_KEY` |
 | `cursor-hub usage [--json]` | Call `DashboardService/GetCurrentPeriodUsage` + `GetPlanInfo` |
 | `cursor-hub models [--json]` | Probe models via CLI, gRPC `AvailableModels`, or fallback catalog |
-| `cursor-hub rpc <method> [--json]` | Invoke unary `aiserver.v1` RPC (`GetCurrentPeriodUsage`, `GetPlanInfo`, `GetEmail`, `AvailableModels`) |
+| `cursor-hub rpc <method> [--json]` | Invoke unary `aiserver.v1` RPC (`GetCurrentPeriodUsage`, `GetPlanInfo`, `GetEmail`, `AvailableModels`, `GetRealtimeVoice`) |
 | `cursor-hub logs [-n <lines>]` | Tail redacted rotating daemon logs (`~/.cursor-hub/cursor-hub.log`) |
 | `cursor-hub cleanup-stray` | Safely `SIGTERM` stray non-managed `cursor-hub` processes |
 | `cursor-hub doctor [--json]` | Full diagnostic snapshot |
@@ -101,9 +115,9 @@ See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `secu
 
 ## Transports Supported
 
-- **CLI (`grok` / `cursor-agent`)**: Spawns `-p --output-format stream-json [--resume <id>] [--model <id>] [--mode plan|ask] [--effort low|medium|high]`. Includes the print-mode fabricated `AskQuestion` skip guard (`tiann/hapi#784`).
-- **ACP (`cursor-agent acp`)**: Detected and selectable in Settings / Composer.
-- **Direct Connect-RPC / gRPC (`api2.cursor.sh`)**: Built on native `node:http2` + pure-JS protobuf encoder/decoder + 5-byte Connect envelope framer + Jyh cipher `x-cursor-checksum` + automatic `401` OAuth refresh (`POST /oauth/token`).
+- **Unified Grok Build 2.x CLI (`grok 2.0.31`, `agent-host`, `cursor-agent` symlink)**: Tested directly against installed `grok 2.0.31 [unified]`. Uses `-p <prompt> --output-format stream-json --include-partial-messages --cwd <dir> --permission-mode <plan|auto|default>` (or `--always-approve`) and `--effort <level>`, `whoami` auth check, and `agent stdio` / `agent serve` probes. Auto mode checks CLI login state before preferring `cli` over `grpc`/`sim`.
+- **Legacy Cursor CLI (`cursor-agent`)**: Supports `--stream-partial-output`, `--mode`, `--force`, `--auto-review`, `--trust`, and `acp`. Includes the print-mode fabricated `AskQuestion` skip guard (`tiann/hapi#784`).
+- **Direct Connect-RPC / gRPC (`api2.cursor.sh`)**: Built on native `node:http2` + pure-JS protobuf encoder/decoder + 5-byte Connect envelope framer + Jyh cipher `x-cursor-checksum` + automatic `401` OAuth refresh (`POST /oauth/token`), plus Cursor Voice RPCs (`StreamStt`, `GetRealtimeVoice`, `MintRealtimeVoiceSecret` → server-side `grok-voice-3.0` WS relay, optional `TranscribeAudio` & `TextToSpeech`).
 - **Cursor SDK Bridge (`cursor-sdk-bridge`, `sdk.v1`)**: Ready-line handshake parser, bearer token file reader, and `SdkBridgeControlService` / `SdkCursorService` / `SdkAgentService` Connect client.
 - **Simulation Mode (`sim`)**: Grounded in real local workspace files and real Git status; explicitly badged `SIMULATED` everywhere.
 
@@ -111,15 +125,15 @@ See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `secu
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl/Cmd + K` | Command palette |
+| `Ctrl/Cmd + K` | Command palette (includes Switch Chat UI / TUI, Voice, Scheduled Prompts) |
 | `Ctrl/Cmd + Shift + B` | Toggle side panel |
 | `Ctrl/Cmd + Alt + O` | Toggle Overview panel |
 | `Ctrl/Cmd + Shift + M` | Maximize / restore side panel (shows floating mini-composer) |
 | `Ctrl/Cmd + D` | Split conversation view right |
 | `Ctrl/Cmd + P` | Open Files browser |
 | `Ctrl/Cmd + Shift + T` | Reopen last closed tab |
-| `F5` / `Ctrl+Shift+Space` | Toggle voice dictation (`AiService/StreamStt` + browser fallback) |
-| `F6` | Toggle two-way Live Voice mode (`MintRealtimeVoiceSecret` → `grok-voice-3.0`) |
+| `F5` / `Ctrl+Shift+Space` | Toggle voice dictation (`AiService/StreamStt` + browser fallback) in **both** Chat UI & TUI |
+| `F6` | Toggle two-way Live Voice mode (`MintRealtimeVoiceSecret` → `grok-voice-3.0`) in **both** Chat UI & TUI |
 | `Esc` | Close active modal or autocomplete |
 
 ## Troubleshooting
@@ -128,6 +142,7 @@ See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `secu
 - **`401 Unauthorized Host` / `403 Forbidden Origin`**: Always open `http://127.0.0.1:<port>/#t=<token>` (not a LAN IP) and keep local and remote `ssh -L` port numbers identical.
 - **macOS Keychain prompt denied**: Enable **Settings → Allow reading `cursor-access-token` from macOS Keychain** (or **Allow decrypting Cursor.app `Cursor Safe Storage` v10 tokens**) and click **Read Keychain Now** inside **gRPC & Auth**.
 - **Voice RPC fallback / `Upgrade to Pro.`**: Dictation prefers `AiService/StreamStt` (works without Pro-only unary `TranscribeAudio`). Live Voice uses `MintRealtimeVoiceSecret` → server-side xAI Realtime WebSocket (`grok-voice-3.0`), keeping `clientSecret` strictly on the server. When unauthenticated or without a mic, Cursor Hub transparently shows `Browser Speech` or `Simulated Mic` with a `Simulate` button.
+- **Installing official `grok 2.0.31` CLI**: `curl -fsSL https://x.ai/cli/unified/install.sh | bash` (verified on Linux x64), then sign in via `grok login --device-code` or set `XAI_API_KEY` / `CURSOR_API_KEY`.
 
 ## Running Tests
 
@@ -135,7 +150,7 @@ See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `secu
 npm test
 ```
 
-Runs `node --test` (`13/13` tests) covering `Cursor Safe Storage` v10/v11 crypto roundtrips, JWT/clientSecret redaction, Jyh checksum, Connect-RPC 5-byte envelopes, protobuf wire codec (including `StreamStt`, `TranscribeAudio`, and `TextToSpeech` float32), xAI Realtime `session.update` payload validation, `GetCurrentPeriodUsage` normalization, CLI `stream-json` safety guard, SDK bridge handshake, path-jailed file/customization scanning (`403` on traversal), real Git diff/stage/commit lifecycle, Markdown/Mermaid SVG/Diff XSS safety, DOM ID integrity, and end-to-end HTTP loopback security + SSE streaming + `/api/voice/*` routes.
+Runs `node --test` (`14/14` tests) covering `Cursor Safe Storage` v10/v11 crypto roundtrips, JWT/`clientSecret` redaction, Jyh checksum, Connect-RPC 5-byte envelopes, protobuf wire codec (including `StreamStt`, `TranscribeAudio`, and `TextToSpeech` float32), xAI Realtime `session.update` payload validation, real **Grok 2.0.31** CLI flag builder & model output parser, **Scheduled Prompts** cron/interval/one-off engine (`Run Now`, pause/resume, SSE), `GetCurrentPeriodUsage` normalization, CLI `stream-json` safety guard, SDK bridge handshake, path-jailed file/customization scanning (`403` on traversal), real Git diff/stage/commit lifecycle, Markdown/Mermaid SVG/Diff XSS safety, DOM ID integrity (including `tui.js`), native CLI TUI smoke test (`--tui`), and end-to-end HTTP loopback security + SSE streaming + `/api/voice/*` routes.
 
 ## License
 

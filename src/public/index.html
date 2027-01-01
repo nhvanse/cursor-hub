@@ -111,6 +111,10 @@
         </div>
 
         <div class="topbar-right">
+          <div class="ui-switcher" role="group" aria-label="UI Mode">
+            <button id="btn-ui-chat" class="ui-switch-btn active" title="Chat UI mode">Chat</button>
+            <button id="btn-ui-tui" class="ui-switch-btn" title="Terminal UI (TUI) mode">TUI</button>
+          </div>
           <button id="btn-split-pane" class="icon-btn" title="Split conversation right (Ctrl+D)" aria-label="Split pane">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
           </button>
@@ -129,6 +133,7 @@
       <div class="stage-body">
         <!-- Primary + Optional Secondary Split Conversation Canvas -->
         <div id="chat-panes-wrap" class="chat-panes-wrap">
+          <section id="tui-pane" class="tui-pane hidden" aria-label="Terminal UI Workspace"></section>
           <section id="primary-chat-pane" class="chat-pane">
             <div id="messages-scroll" class="messages-scroll">
               <div id="messages-container" class="messages-container"></div>

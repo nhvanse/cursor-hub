@@ -71,9 +71,13 @@ test('diff renderer supports stacked and split modes with search filtering and e
 test('every static getElementById reference in app.js matches index.html or dynamic template', () => {
   const html = fs.readFileSync(path.resolve('src/public/index.html'), 'utf8');
   const js = fs.readFileSync(path.resolve('src/public/app.js'), 'utf8');
+  const tuiJs = fs.readFileSync(path.resolve('src/public/tui.js'), 'utf8');
 
   const htmlIds = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
-  const dynIds = new Set([...js.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+  const dynIds = new Set([
+    ...[...js.matchAll(/id="([^"]+)"/g)].map((m) => m[1]),
+    ...[...tuiJs.matchAll(/id="([^"]+)"/g)].map((m) => m[1]),
+  ]);
   const refs = [...new Set([...js.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]))];
 
   const missing = refs.filter((id) => !htmlIds.has(id) && !dynIds.has(id));

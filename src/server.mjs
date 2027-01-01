@@ -25,6 +25,7 @@ import { scanHubProcesses, terminateStrayProcesses } from './process-scanner.mjs
 import { store } from './store.mjs';
 import { terminals } from './terminal.mjs';
 import { realtimeVoiceRelay } from './realtime-voice.mjs';
+import { PromptScheduler, computeNextRunAt, normalizeScheduleInput } from './scheduler.mjs';
 import { HubSecurity } from './security.mjs';
 import { logger } from './logger.mjs';
 
@@ -94,7 +95,10 @@ async function resolveActiveBackend(requested, auth) {
     if (requested === 'sim') return 'sim';
     return requested;
   }
-  if (cli) return 'cli';
+  if (cli) {
+    const cliStatus = await probeCliStatus().catch(() => ({ authenticated: false }));
+    if (cliStatus.authenticated) return 'cli';
+  }
   if (auth.authenticated) return 'grpc';
   if (sdk.available) return 'sdk';
   return 'sim';
@@ -155,6 +159,70 @@ export async function createHubServer(options = {}) {
   }
 
   const activeRuns = new Map(); // threadId -> AbortController
+
+  const scheduler = new PromptScheduler({
+    store,
+    executePrompt: async (sch) => {
+      const curCfg = loadConfig();
+      const auth = await resolveAuthCredentials();
+      const effectiveBackend = await resolveActiveBackend(sch.backend || curCfg.backend, auth);
+      const t = store.createThread({
+        title: `[Scheduled] ${sch.name}`,
+        workspace: sch.workspace || curCfg.activeWorkspace || process.cwd(),
+        model: sch.model || curCfg.defaultModel || 'auto',
+        mode: sch.mode || curCfg.defaultMode || 'agent',
+        effort: sch.effort || curCfg.defaultEffort || 'high',
+        permission: sch.permission || curCfg.defaultPermission || 'auto-review',
+        backend: effectiveBackend,
+      });
+      store.appendMessage(t.id, { role: 'user', content: sch.prompt, scheduled: true, scheduleId: sch.id });
+      let assistantText = '';
+      let thinkingText = '';
+      const toolCalls = [];
+      let durationMs = null;
+      const onEvt = (evt) => {
+        if (evt.type === 'delta' || evt.type === 'assistant') assistantText += evt.text || '';
+        else if (evt.type === 'thinking') thinkingText += (thinkingText ? '\n' : '') + (evt.text || '');
+        else if (evt.type === 'tool_call') toolCalls.push(evt);
+        else if (evt.type === 'artifact') store.upsertArtifact(t.id, evt.artifact);
+        else if (evt.type === 'subagent') store.upsertSubagent(t.id, evt.subagent);
+        else if (evt.type === 'result') durationMs = evt.durationMs || durationMs;
+      };
+      if (effectiveBackend === 'cli') {
+        await runCliPrompt(
+          { prompt: sch.prompt, cwd: t.workspace, model: t.model, mode: t.mode, permission: t.permission, effort: t.effort, apiKey: auth.apiKey || null },
+          onEvt
+        );
+      } else if (effectiveBackend === 'grpc') {
+        const client = new CursorGrpcClient();
+        await client.streamChat(
+          [{ role: 'user', content: sch.prompt }],
+          t.model || 'default',
+          { conversationId: t.id, chatModeEnum: t.mode === 'ask' ? 1 : 3 },
+          onEvt
+        );
+      } else {
+        await runSimulatedTurn(
+          { prompt: sch.prompt, cwd: t.workspace, model: t.model, mode: t.mode, effort: t.effort },
+          onEvt
+        );
+      }
+      const msg = store.appendMessage(t.id, {
+        role: 'assistant',
+        content: assistantText || '(Scheduled run finished with empty reply)',
+        thinking: thinkingText || null,
+        toolCalls,
+        backend: effectiveBackend,
+        simulated: effectiveBackend === 'sim',
+        durationMs,
+        scheduled: true,
+        scheduleId: sch.id,
+      });
+      store.updateThread(t.id, { status: 'idle', needsAttention: true });
+      return { threadId: t.id, messageId: msg.id, backend: effectiveBackend, preview: msg.content.slice(0, 160) };
+    },
+  });
+  scheduler.start();
 
   async function buildStatusSnapshot() {
     const curCfg = loadConfig();
@@ -1037,15 +1105,55 @@ export async function createHubServer(options = {}) {
         return;
       }
       if (pathname === '/api/hub/schedules' && method === 'GET') {
-        return sendJson(res, 200, { schedules: store.listSchedules() });
+        const list = store.listSchedules().map((s) => ({ ...s, running: scheduler.isRunning(s.id) }));
+        return sendJson(res, 200, { schedules: list });
+      }
+      if (pathname === '/api/hub/schedules/stream' && method === 'GET') {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+        });
+        const onUpdate = (evt) => {
+          if (!res.writableEnded) sendSse(res, 'schedule', evt);
+        };
+        scheduler.on('update', onUpdate);
+        req.on('close', () => scheduler.off('update', onUpdate));
+        return;
       }
       if (pathname === '/api/hub/schedules' && method === 'POST') {
         const body = await readJsonBody(req);
-        return sendJson(res, 201, store.addSchedule(body));
+        try {
+          const normalized = normalizeScheduleInput(body, activeWs);
+          return sendJson(res, 201, store.addSchedule(normalized));
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
       }
-      const schDel = pathname.match(/^\/api\/hub\/schedules\/([^/]+)$/);
-      if (schDel && method === 'DELETE') {
-        return sendJson(res, 200, { ok: store.deleteSchedule(decodeURIComponent(schDel[1])) });
+      const schMatch = pathname.match(/^\/api\/hub\/schedules\/([^/]+)(?:\/(.*))?$/);
+      if (schMatch) {
+        const sid = decodeURIComponent(schMatch[1]);
+        const sub = schMatch[2] || '';
+        if (!sub && method === 'PATCH') {
+          const existing = store.getSchedule(sid);
+          if (!existing) return sendJson(res, 404, { error: 'Schedule not found' });
+          const body = await readJsonBody(req);
+          const merged = { ...existing, ...body };
+          if (body.enabled !== undefined) merged.enabled = Boolean(body.enabled);
+          merged.nextRunAt = merged.enabled ? computeNextRunAt(merged) : null;
+          return sendJson(res, 200, store.updateSchedule(sid, merged));
+        }
+        if (sub === 'run' && method === 'POST') {
+          try {
+            const result = await scheduler.runNow(sid, { scheduled: false });
+            return sendJson(res, 200, result);
+          } catch (err) {
+            return sendJson(res, err.message.includes('not found') ? 404 : 409, { error: redactSensitive(err.message) });
+          }
+        }
+        if (!sub && method === 'DELETE') {
+          return sendJson(res, 200, { ok: store.deleteSchedule(sid) });
+        }
       }
 
       return sendJson(res, 404, { error: `Unknown API route: ${method} ${pathname}` });
@@ -1073,7 +1181,9 @@ export async function createHubServer(options = {}) {
     port: actualPort,
     bootstrapToken: security.bootstrapToken,
     url: `http://127.0.0.1:${actualPort}/#t=${security.bootstrapToken}`,
+    scheduler,
     close: async () => {
+      scheduler.stop();
       realtimeVoiceRelay.closeAll();
       for (const ctrl of activeRuns.values()) ctrl.abort();
       activeRuns.clear();

@@ -99,6 +99,7 @@ export function defaultConfig() {
     defaultMode: 'agent', // agent | plan | ask
     defaultPermission: 'auto-review', // ask | auto-review | force
     defaultEffort: 'high',
+    defaultUi: 'chat', // chat | tui
     theme: 'dark', // dark | light | auto
     showQuotaIndicator: true,
     autoAdoptOnIdle: false,
