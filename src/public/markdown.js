@@ -40,16 +40,16 @@ function renderMermaidFlowchartSvg(source) {
     return `<pre class="code-block-sm">${escapeHtml(source)}</pre>`;
   }
 
-  const boxW = 148;
-  const boxH = 44;
-  const gap = 42;
-  const padX = 16;
+  const boxW = 134;
+  const boxH = 42;
+  const gap = 28;
+  const padX = 10;
   const totalW = nodes.length * boxW + Math.max(0, nodes.length - 1) * gap + padX * 2;
-  const totalH = boxH + 34;
+  const totalH = boxH + 28;
 
   const pos = new Map();
   nodes.forEach((n, i) => {
-    pos.set(n.id, { x: padX + i * (boxW + gap), y: 17 });
+    pos.set(n.id, { x: padX + i * (boxW + gap), y: 14 });
   });
 
   const edgeSvg = edges
@@ -62,7 +62,7 @@ function renderMermaidFlowchartSvg(source) {
       const x2 = b.x - 4;
       const y2 = b.y + boxH / 2;
       if (x2 <= x1) {
-        return `<path d="M ${a.x + boxW / 2} ${a.y + boxH} Q ${(a.x + b.x) / 2 + boxW / 2} ${a.y + boxH + 18} ${b.x + boxW / 2} ${b.y + boxH}" fill="none" stroke="var(--accent)" stroke-width="1.5" opacity="0.7"/>`;
+        return `<path d="M ${a.x + boxW / 2} ${a.y + boxH} Q ${(a.x + b.x) / 2 + boxW / 2} ${a.y + boxH + 16} ${b.x + boxW / 2} ${b.y + boxH}" fill="none" stroke="var(--accent)" stroke-width="1.5" opacity="0.7"/>`;
       }
       return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arrow)" />`;
     })
@@ -71,15 +71,15 @@ function renderMermaidFlowchartSvg(source) {
   const nodeSvg = nodes
     .map((n) => {
       const p = pos.get(n.id);
-      const lbl = escapeHtml(n.label.length > 26 ? n.label.slice(0, 24) + '…' : n.label);
+      const lbl = escapeHtml(n.label.length > 22 ? n.label.slice(0, 20) + '…' : n.label);
       return `<g>
         <rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="7" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.2"/>
-        <text x="${p.x + boxW / 2}" y="${p.y + boxH / 2 + 4}" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-sans)" font-size="11" font-weight="500">${lbl}</text>
+        <text x="${p.x + boxW / 2}" y="${p.y + boxH / 2 + 4}" text-anchor="middle" fill="var(--text-primary)" font-family="var(--font-sans)" font-size="10.5" font-weight="500">${lbl}</text>
       </g>`;
     })
     .join('');
 
-  return `<div class="mermaid-box"><svg width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg">
+  return `<div class="mermaid-box"><svg viewBox="0 0 ${totalW} ${totalH}" style="width:100%;max-width:${totalW}px;height:auto;display:block;margin:0 auto;" xmlns="http://www.w3.org/2000/svg">
     <defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="var(--accent)"/></marker></defs>
     ${edgeSvg}${nodeSvg}
   </svg></div>`;

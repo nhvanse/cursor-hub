@@ -596,7 +596,7 @@ function openTab(type, opts = {}) {
   }
   if (opts.artifactId) state.artifactView.activeId = opts.artifactId;
   // Auto-collapse Overview panel on narrower viewports (matching agy --hub behavior)
-  if (window.innerWidth < 1460 || state.splitOpen) {
+  if (window.innerWidth < 1560 || state.splitOpen) {
     $('overview-panel').classList.add('collapsed');
     $('btn-toggle-overview').classList.remove('active');
   }
@@ -1105,7 +1105,7 @@ ${escapeHtml(auth.keychainCommands.storeApiKey)}</div>
 function renderCompareTab(body) {
   body.innerHTML = `<div class="panel-pad">
     <div class="card">
-      <h3>Cursor Hub vs. AGY Hub (<code>agy --hub</code> &amp; <code>pengzuhao/agy-hub</code>)</h3>
+      <h3><span>Cursor Hub vs. AGY Hub (<code>agy --hub</code> &amp; <code>pengzuhao/agy-hub</code>)</span></h3>
       <p class="muted" style="margin:0 0 10px;font-size:12px;">Side-by-side feature and UI parity audit.</p>
       <div class="table-scroll">
         <table class="data-table">

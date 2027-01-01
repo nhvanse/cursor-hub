@@ -2,7 +2,43 @@
 
 A zero-dependency local browser visual workspace (`--hub`) for **Cursor / Grok Build CLI**, supporting **macOS Keychain authentication**, **Cursor.app `Cursor Safe Storage` v10 decryption**, **direct Connect-RPC / gRPC calls (`api2.cursor.sh`)**, **`cursor-sdk-bridge` (`sdk.v1`)**, and **single-instance hub daemon management** — built to match the architecture, features, and UI of Google Antigravity's **`agy --hub`** and **`pengzuhao/agy-hub`**.
 
-> **Note on Simulation Mode:** When neither `grok` / `cursor-agent` CLI nor a live Cursor token is available on the host (e.g., on a fresh CI/devbox), Cursor Hub automatically enters a clearly labeled **SIMULATED** mode grounded in real local workspace files and real Git status so every panel, stream, diff, artifact, and envelope inspector works end-to-end.
+![Cursor Hub Dark Mode Workspace](./docs/screenshots/01-workspace-dark.png)
+
+> **Note on Simulation Mode:** When neither `grok` / `cursor-agent` CLI nor a live Cursor token is available on the host, Cursor Hub automatically enters a clearly labeled **SIMULATED** mode grounded in real local workspace files and real Git status so every panel, stream, diff, artifact, and envelope inspector works end-to-end.
+
+## Documentation
+
+- [Architecture & Security Model (`docs/architecture.md`)](./docs/architecture.md) — Mermaid system diagram, module map, `#t=` bootstrap auth flow, path jail, and persistent `~/.cursor-hub/` layout.
+- [macOS Keychain, Connect-RPC / gRPC & SDK Bridge (`docs/keychain-and-grpc.md`)](./docs/keychain-and-grpc.md) — `cursor-user` Keychain items, `Cursor Safe Storage` v10/v11 AES-128-CBC decryption, Jyh cipher `x-cursor-checksum`, 5-byte Connect envelope framing, `aiserver.v1` endpoints, and `bonusSpend` normalization fix.
+- [Feature & UI Comparison vs. AGY Hub (`COMPARISON.md`)](./COMPARISON.md) — Side-by-side matrix comparing `agy --hub`, `pengzuhao/agy-hub`, and Cursor Hub.
+
+## Screenshots
+
+All screenshots below are captured directly from the running loopback server (`node ./bin/cursor-hub.mjs --hub`) via headless Google Chrome against a real Git repository.
+
+### Planning, Streaming Tool Calls & Mermaid Artifacts
+
+![Implementation Plan artifact with SVG Mermaid architecture diagram](./docs/screenshots/02-plan-artifact-mermaid.png)
+
+### Side-by-Side Git Review Diffs
+
+![Split side-by-side Git diff viewer with file chips and Commit button](./docs/screenshots/03-review-split-diff.png)
+
+### gRPC & Auth Inspector (Plan Usage Pools & macOS Keychain)
+
+![gRPC and Auth inspector with Cursor Plan Usage pool meters and redacted headers](./docs/screenshots/04-grpc-auth-inspector.png)
+
+### Hub Manager (Daemon Health, Processes, Workspaces & Redacted Logs)
+
+![Hub Manager tab showing daemon PID, managed workspaces, process audit, and redacted logs](./docs/screenshots/05-hub-manager.png)
+
+### Integrated Multi-Tab Terminal
+
+![Integrated streaming terminal executing real git status and node command](./docs/screenshots/06-terminal.png)
+
+### Light Mode & Built-In `vs. AGY Hub` Parity Matrix
+
+![Light mode workspace with built-in vs. AGY Hub parity table](./docs/screenshots/07-light-mode-parity.png)
 
 ## Quick Start
 
@@ -23,7 +59,7 @@ The browser tab exchanges `#t=` via `POST /api/auth/bootstrap` for an `HttpOnly;
 
 ### Remote Access over SSH (`ssh -L`)
 
-Keep local and remote ports identical (Host and Origin headers are validated strictly):
+Keep local and remote ports identical (`Host` and `Origin` headers are validated strictly):
 
 ```bash
 # Local machine
@@ -55,27 +91,15 @@ node ./bin/cursor-hub.mjs --hub --hub-port 4400
    - Service `cursor-refresh-token`, account `cursor-user`
    - Service `cursor-api-key`, account `cursor-user`
 3. **`~/.cursor/auth.json`** (`AGENT_CLI_CREDENTIAL_STORE=file` / headless Linux)
-4. **Cursor.app `state.vscdb`** (`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`):
-   - Plaintext `cursorAuth/accessToken` or encrypted `cursor-safe-storage:v1:<base64>`
-   - Decrypts Electron `safeStorage` `v10`/`v11` blobs using Keychain service `"Cursor Safe Storage"` (checking **both** `"Cursor Key"` and legacy `"Cursor"` account names, fixing CodexBar #4880!) with `PBKDF2-HMAC-SHA1("saltysalt", 1003, 16)` + `AES-128-CBC` (IV = 16 spaces).
+4. **Cursor.app `state.vscdb`** (`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`) — decrypts `cursor-safe-storage:v1:` blobs with Keychain service `"Cursor Safe Storage"` (checking **both** `"Cursor Key"` and legacy `"Cursor"` account names).
 
-To store a Cursor API key in macOS Keychain without touching shell history:
-
-```bash
-security add-generic-password -U -s "cursor-api-key" -a "cursor-user" -w
-```
-
-To read an existing CLI token manually:
-
-```bash
-security find-generic-password -s "cursor-access-token" -a "cursor-user" -w
-```
+See [docs/keychain-and-grpc.md](./docs/keychain-and-grpc.md) for the exact `security` commands, decryption parameters, and Connect-RPC framing details.
 
 ## Transports Supported
 
-- **CLI (`grok` / `cursor-agent`)**: Spawns `-p --output-format stream-json [--resume <id>] [--model <id>] [--mode plan|ask] [--effort low|medium|high]`. Includes the print-mode fabricated `AskQuestion` skip guard (hapi #784).
+- **CLI (`grok` / `cursor-agent`)**: Spawns `-p --output-format stream-json [--resume <id>] [--model <id>] [--mode plan|ask] [--effort low|medium|high]`. Includes the print-mode fabricated `AskQuestion` skip guard (`tiann/hapi#784`).
 - **ACP (`cursor-agent acp`)**: Detected and selectable in Settings / Composer.
-- **Direct Connect-RPC / gRPC (`api2.cursor.sh`)**: Built on native `node:http2` + pure-JS protobuf encoder/decoder + 5-byte Connect envelope framer (`0` raw proto, `1` gzip proto, `2` end/JSON, `3` gzip JSON) + Jyh cipher `x-cursor-checksum` + automatic 401 OAuth refresh (`POST /oauth/token`).
+- **Direct Connect-RPC / gRPC (`api2.cursor.sh`)**: Built on native `node:http2` + pure-JS protobuf encoder/decoder + 5-byte Connect envelope framer + Jyh cipher `x-cursor-checksum` + automatic `401` OAuth refresh (`POST /oauth/token`).
 - **Cursor SDK Bridge (`cursor-sdk-bridge`, `sdk.v1`)**: Ready-line handshake parser, bearer token file reader, and `SdkBridgeControlService` / `SdkCursorService` / `SdkAgentService` Connect client.
 - **Simulation Mode (`sim`)**: Grounded in real local workspace files and real Git status; explicitly badged `SIMULATED` everywhere.
 
@@ -92,14 +116,20 @@ security find-generic-password -s "cursor-access-token" -a "cursor-user" -w
 | `Ctrl/Cmd + Shift + T` | Reopen last closed tab |
 | `Esc` | Close active modal or autocomplete |
 
+## Troubleshooting
+
+- **Port `4400` already in use**: Restart with `node ./bin/cursor-hub.mjs --hub --hub-port 4401` (and match both sides if forwarding over `ssh -L`).
+- **`401 Unauthorized Host` / `403 Forbidden Origin`**: Always open `http://127.0.0.1:<port>/#t=<token>` (not a LAN IP) and keep local and remote `ssh -L` port numbers identical.
+- **macOS Keychain prompt denied**: Enable **Settings → Allow reading `cursor-access-token` from macOS Keychain** (or **Allow decrypting Cursor.app `Cursor Safe Storage` v10 tokens**) and click **Read Keychain Now** inside **gRPC & Auth**.
+
 ## Running Tests
 
 ```bash
 npm test
 ```
 
-Runs `node --test` covering `Cursor Safe Storage` v10/v11 crypto roundtrips, JWT/redaction, Jyh checksum, Connect-RPC 5-byte envelopes, protobuf wire codec, `GetCurrentPeriodUsage` normalization (avoiding `bonusSpend` overage bugs), CLI `stream-json` safety guard, SDK bridge handshake, path-jailed file/customization scanning, real Git diff/stage/commit lifecycle, and end-to-end HTTP loopback security + SSE streaming tests.
+Runs `node --test` (`12/12` tests) covering `Cursor Safe Storage` v10/v11 crypto roundtrips, JWT/redaction, Jyh checksum, Connect-RPC 5-byte envelopes, protobuf wire codec, `GetCurrentPeriodUsage` normalization, CLI `stream-json` safety guard, SDK bridge handshake, path-jailed file/customization scanning (`403` on traversal), real Git diff/stage/commit lifecycle, Markdown/Mermaid SVG/Diff XSS safety, DOM ID integrity, and end-to-end HTTP loopback security + SSE streaming.
 
-## Comparison
+## License
 
-See [COMPARISON.md](./COMPARISON.md) for the full feature-by-feature and UI comparison against `agy --hub` and `pengzuhao/agy-hub`.
+MIT

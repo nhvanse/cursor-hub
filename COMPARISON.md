@@ -36,6 +36,20 @@
 | **Artifacts Pane** | Rendered Markdown, alerts, Mermaid diagrams, `Preview`/`Code`, Approve/Reject, Refresh, Export PDF | Safe Markdown renderer, GitHub alerts, tables, inline SVG Mermaid flowcharts, `Preview`/`Code`, Approve/Reject, Refresh from disk, Print/Export PDF | Mirrored to `~/.cursor-hub/data/artifacts/` |
 | **Themes** | Dark / Light / Auto | Dark (obsidian-graphite `#0f1115`, steel-blue `#4ea1f3` accent) / Light (`#f7f8fa`, `#1b6ec2`) / Auto | Pure Vanilla CSS tokens; zero purple-on-dark cliché |
 
+### Visual Walkthrough
+
+| Dark Mode Workspace (`agy --hub` 3-pane layout) | Artifacts & Inline SVG Mermaid |
+| :---: | :---: |
+| ![Dark Mode workspace](./docs/screenshots/01-workspace-dark.png) | ![Artifacts and Mermaid](./docs/screenshots/02-plan-artifact-mermaid.png) |
+
+| Split Side-by-Side Git Review | gRPC, Auth & Plan Usage Pools |
+| :---: | :---: |
+| ![Split diff review](./docs/screenshots/03-review-split-diff.png) | ![gRPC and Auth inspector](./docs/screenshots/04-grpc-auth-inspector.png) |
+
+| Hub Manager (`pengzuhao/agy-hub` parity) | Light Mode & Built-In Parity Matrix |
+| :---: | :---: |
+| ![Hub Manager](./docs/screenshots/05-hub-manager.png) | ![Light mode parity](./docs/screenshots/07-light-mode-parity.png) |
+
 ---
 
 ## 3. Feature Parity Matrix

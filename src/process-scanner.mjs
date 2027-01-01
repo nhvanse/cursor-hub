@@ -32,13 +32,13 @@ export async function scanHubProcesses(managedPid = process.pid) {
     const elapsed = m[3];
     const cmd = m[4];
 
-    // Skip shell wrappers and our own inspector invocation
-    if (/(?:^|\s)(?:sh|bash|zsh)\s+-l?c\s/.test(cmd) || cmd.includes('ps -eo')) continue;
+    // Skip shell wrappers, launcher wrappers, and our own inspector invocation
+    if (/(?:^|\s)(?:sh|bash|zsh)\s+-l?c\s/.test(cmd) || cmd.includes('cmdlauncher') || cmd.includes('ps -eo')) continue;
 
-    const isHubBin = /(?:^|\/|\s)(?:cursor-hub|grok-hub)(?:\.mjs)?(?:\s|$)/.test(cmd);
+    const isHubBin = /(?:^|\s)(?:node\s+\S*(?:cursor-hub|grok-hub)\.mjs|(?:\/[\w.-]+)*\/(?:cursor-hub|grok-hub)(?:\.mjs)?)(?:\s|$)/.test(cmd);
     const isOneShotSubcmd = /\b(?:status|auth|usage|models|rpc|logs|cleanup-stray|doctor|version|help|--help|-h|--version|-v)\b/.test(cmd);
     const isHub = isHubBin && !isOneShotSubcmd;
-    const isCursorCli = /(^|\/)(cursor-agent|grok)(\s|$)/.test(cmd) && !cmd.includes('grep') && !isHubBin;
+    const isCursorCli = /(^|\s|\/)(cursor-agent|grok)(\s|$)/.test(cmd) && !cmd.includes('grep') && !isHubBin;
     const isBridge = /cursor-sdk-bridge/.test(cmd);
     if (!isHub && !isCursorCli && !isBridge) continue;
 

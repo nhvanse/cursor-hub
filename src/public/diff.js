@@ -20,10 +20,7 @@ export function renderDiffFileHtml(file, { viewMode = 'stacked', query = '' } = 
               <td class="diff-ln ${leftCls}">${r.left?.oldLine ?? ''}</td>
               <td class="${leftCls}">${escapeHtml(r.left?.content ?? '')}</td>
               <td class="diff-ln ${rightCls}">${r.right?.newLine ?? ''}</td>
-              <td class="${rightCls}">
-                <button class="diff-cmt-btn" data-file="${escapeHtml(file.path)}" data-line="${targetLine}" title="Add inline comment">+</button>
-                ${escapeHtml(r.right?.content ?? '')}
-              </td>
+              <td class="${rightCls}"><button class="diff-cmt-btn" data-file="${escapeHtml(file.path)}" data-line="${targetLine}" title="Add inline comment">+</button>${escapeHtml(r.right?.content ?? '')}</td>
             </tr>`;
           })
           .join('');
